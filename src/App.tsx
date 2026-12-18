@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlignLeft, ArrowDownUp, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp,
+  Clock3, Copy, Download, Ellipsis, FilePlus2, Filter, FolderOpen, Grid2X2,
+  Image, LayoutTemplate, Lightbulb, List, LogOut, Menu, MessageSquare, Moon, MoreHorizontal,
+  PanelLeftClose, Plus, Presentation, Search, Settings, Share2, ShieldCheck, Sparkles, Sun,
+  Trash2, Type, Undo2, Upload, Users, WandSparkles, X,
+} from "lucide-react";
+import { initialDecks, featureFlags } from "./lib/data";
+import { listDecks, persistDeck, readLocalDecks, removeDeck, saveLocalDecks } from "./lib/decks";
+import { supabase } from "./lib/supabase";
+import type { CardElement, Deck, FeatureFlag } from "./lib/types";
+
+type View = "home" | "dashboard" | "editor" | "templates" | "feedback" | "admin" | "settings" | "presentation" | "shared";
+type AuthMode = "signin" | "signup" | "forgot";
+const newCard = (index: number) => ({ id: crypto.randomUUID(), title: `Carte ${index + 1}`, bg: "#dce5ff", els: [] as CardElement[] });
+
+function App() {
+  const params = new URLSearchParams(location.search);
+  const publicId = params.get("deck");
+  const [view, setView] = useState<View>(publicId ? "shared" : "home");
+  const [decks, setDecks] = useState<Deck[]>(readLocalDecks());
+  const [activeDeck, setActiveDeck] = useState<Deck | null>(null);
+  const [selectedCard, setSelectedCard] = useState(0);
+  const [query, setQuery] = useState("");
+  const [listMode, setListMode] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null);
+  const [flags, setFlags] = useState<FeatureFlag[]>(featureFlags);
+  const [remoteShared, setRemoteShared] = useState<Deck | null>(null);
+  const [feedback, setFeedback] = useState({ type: "outil", title: "", message: "" });
+  const [feedbackItems, setFeedbackItems] = useState([
+    { title: "Pouvoir importer un PDF", type: "fonctionnalité", status: "en cours", votes: 42, by: "Camille R." },
+    { title: "Mode collaboratif en temps réel", type: "fonctionnalité", status: "planifié", votes: 28, by: "Thomas B." },
+    { title: "Ajouter des polices manuscrites", type: "outil", status: "nouveau", votes: 19, by: "Nina D." },
+  ]);
+  const filteredDecks = useMemo(() => decks.filter((deck) => deck.title.toLowerCase().includes(query.toLowerCase())), [decks, query]);
+  const card = activeDeck?.payload.cards[selectedCard];
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ? { id: data.session.user.id, email: data.session.user.email } : null));
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextUser = session?.user ? { id: session.user.id, email: session.user.email } : null;
+      setUser(nextUser);
+      if (event === "SIGNED_IN") {
+        setDecks([]);
+        setActiveDeck(null);
+      }
+      if (event === "SIGNED_OUT") {
+        setDecks(readLocalDecks());
+        setActiveDeck(null);
+        setIsAdmin(false);
+        setView("dashboard");
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.from("feature_flags").select("key, label, enabled").then(({ data, error }) => {
+      if (error) {
+        toast(`Impossible de charger les outils : ${error.message}`);
+        return;
+      }
+      if (data?.length) setFlags(data as FeatureFlag[]);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !publicId) return;
+    supabase.from("decks").select("id, owner, title, shared, payload, updated_at").eq("id", publicId).eq("shared", true).maybeSingle()
+      .then(({ data, error }) => {
+        if (error) toast(`Impossible de charger cette carte : ${error.message}`);
+        else setRemoteShared(data as Deck | null);
+      });
+  }, [publicId]);
+
+  useEffect(() => {
+    if (!user || !supabase) return;
+    let active = true;
+    listDecks(user.id).then((result) => { if (active) setDecks(result); }).catch((error: Error) => { if (active) toast(error.message); });
+    supabase.from("profiles").select("role").eq("id", user.id).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      if (error) toast(`Impossible de vérifier le rôle du compte : ${error.message}`);
+      setIsAdmin(data?.role === "admin");
+    });
+    return () => { active = false; };
+  }, [user]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
+
+  useEffect(() => {
+    if (view !== "presentation") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowRight" || event.key === " ") setSelectedCard((index) => Math.min(index + 1, (activeDeck?.payload.cards.length ?? 1) - 1));
+      if (event.key === "ArrowLeft") setSelectedCard((index) => Math.max(index - 1, 0));
+      if (event.key === "Escape") setView("editor");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, activeDeck]);
+
+  function toast(message: string) {
+    setNotice(message);
+    window.setTimeout(() => setNotice(""), 3200);
+  }
+
+  function updateDeck(next: Deck) {
+    setActiveDeck(next);
+    setDecks((current) => [next, ...current.filter((item) => item.id !== next.id)]);
+    if (!supabase) saveLocalDecks([next, ...decks.filter((item) => item.id !== next.id)]);
+    void persistDeck(next).then(() => {}).catch((error: Error) => toast(`Erreur de sauvegarde : ${error.message}`));
+  }
+
+  function openEditor(deck?: Deck) {
+    const target = deck ?? {
+      id: crypto.randomUUID(), title: "Ma nouvelle création", shared: false,
+      updated_at: new Date().toISOString(), category: "Sans catégorie", thumbnail: "✨", payload: { cards: [newCard(0)] },
+    };
+    setActiveDeck(target);
+    setSelectedCard(0);
+    setView("editor");
+  }
+
+  function authenticate(mode: AuthMode) {
+    setAuthMode(mode);
+  }
+
+  async function submitAuth(mode: AuthMode, email: string, password: string): Promise<string> {
+    if (!supabase) return "L’authentification nécessite de configurer Supabase.";
+    if (mode === "forgot") {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+      return error?.message ?? "Lien de réinitialisation envoyé. Vérifiez votre boîte e-mail.";
+    }
+    const result = mode === "signup" ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password });
+    if (result.error) return result.error.message;
+    if (mode === "signup") return "Inscription réussie. Vérifiez votre boîte e-mail pour confirmer votre compte.";
+    setAuthMode(null);
+    toast("Connexion réussie.");
+    return "Connexion réussie.";
+  }
+
+  async function createFeedback() {
+    if (!feedback.title.trim() || !feedback.message.trim()) return toast("Ajoutez un titre et une description.");
+    if (supabase && !user) return toast("Connectez-vous pour publier une demande.");
+    if (supabase && user) {
+      const { error } = await supabase.from("feedback").insert({ ...feedback, user_id: user.id });
+      if (error) return toast(error.message);
+    }
+    setFeedbackItems((items) => [{ title: feedback.title, type: feedback.type, status: "nouveau", votes: 0, by: user?.email ?? "Vous" }, ...items]);
+    setFeedback({ type: "outil", title: "", message: "" });
+    toast("Merci, votre idée a bien été envoyée !");
+  }
+
+  function addElement(type: CardElement["type"]) {
+    if (!activeDeck || !card) return;
+    const defaults: Record<CardElement["type"], { text: string; color: string; size: number }> = {
+      text: { text: "Votre texte ici", color: "#292b3a", size: 30 },
+      image: { text: "Ajoutez une image", color: "#6f7282", size: 18 },
+      shape: { text: "◆", color: "#6b63d9", size: 54 },
+      reveal: { text: "Cliquez pour révéler", color: "#2f5c48", size: 22 },
+      quiz: { text: "Votre question ?", color: "#463b77", size: 24 },
+    };
+    const element = { id: crypto.randomUUID(), type, x: 10, y: 36 + (card.els.length % 4) * 13, ...defaults[type] } as CardElement;
+    const cards = activeDeck.payload.cards.map((item, index) => index === selectedCard ? { ...item, els: [...item.els, element] } : item);
+    updateDeck({ ...activeDeck, updated_at: new Date().toISOString(), payload: { cards } });
+  }
+
+  function changeElement(id: string, patch: Partial<CardElement>) {
+    if (!activeDeck || !card) return;
+    const cards = activeDeck.payload.cards.map((item, index) => index === selectedCard
+      ? { ...item, els: item.els.map((element) => element.id === id ? { ...element, ...patch } : element) }
+      : item);
+    updateDeck({ ...activeDeck, payload: { cards } });
+  }
+
+  function deleteDeck(deck: Deck) {
+    if (!window.confirm(`Supprimer « ${deck.title} » ?`)) return;
+    void removeDeck(deck.id).then(() => {
+      setDecks((items) => items.filter((item) => item.id !== deck.id));
+      toast("Carte supprimée.");
+    }).catch((error: Error) => toast(error.message));
+  }
+
+  function duplicateDeck(deck: Deck) {
+    const copy = { ...deck, id: crypto.randomUUID(), title: `${deck.title} — copie`, shared: false, updated_at: new Date().toISOString() };
+    setDecks((items) => [copy, ...items]);
+    if (!supabase) saveLocalDecks([copy, ...decks]);
+    void persistDeck(copy).catch((error: Error) => toast(error.message));
+    toast("Copie créée.");
+  }
+
+  async function toggleFeatureFlag(key: string, enabled: boolean) {
+    const updated = flags.map((flag) => flag.key === key ? { ...flag, enabled } : flag);
+    setFlags(updated);
+    const flag = updated.find((item) => item.key === key);
+    if (!supabase || !flag) return;
+    const { error } = await supabase.from("feature_flags").upsert({ key, label: flag.label, enabled, updated_by: user?.id ?? null });
+    if (error) {
+      setFlags(flags);
+      toast(`Impossible d’enregistrer ce réglage : ${error.message}`);
+    }
+  }
+
+  const title = view === "dashboard" ? "Mes créations" : view === "templates" ? "Explorer les modèles" : view === "feedback" ? "Demandes & idées" : view === "admin" ? "Administration" : view === "settings" ? "Paramètres" : "Accueil";
+
+  if (view === "home") return <><Landing onEnter={() => setView("dashboard")} onAuth={authenticate} decks={decks} onOpen={openEditor} onTemplates={() => setView("templates")} /><AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} /></>;
+  if (view === "presentation" && activeDeck) return <PresentationMode deck={activeDeck} index={selectedCard} setIndex={setSelectedCard} exit={() => setView("editor")} />;
+  if (view === "shared") {
+    const shared = remoteShared ?? decks.find((deck) => deck.id === publicId && deck.shared) ?? initialDecks.find((deck) => deck.id === publicId && deck.shared);
+    return shared ? <PresentationMode deck={shared} index={selectedCard} setIndex={setSelectedCard} exit={() => { history.replaceState(null, "", "/"); setView("home"); }} /> : <main className="not-found"><h1>Carte introuvable</h1><p>Ce lien n’existe pas ou la carte n’est pas partagée.</p><button className="button primary" onClick={() => { history.replaceState(null, "", "/"); setView("home"); }}>Retour à l’accueil</button></main>;
+  }
+
+  return (
+    <div className="app-shell">
+      {mobileMenu && <button className="mobile-backdrop" aria-label="Fermer le menu" onClick={() => setMobileMenu(false)} />}
+      <aside className={`sidebar ${mobileMenu ? "mobile-open" : ""}`}>
+        <button className="brand" onClick={() => setView("home")}><span className="brand-mark">C</span><span>carteo</span><ChevronDown size={14} /></button>
+        <div className="workspace"><div className="workspace-avatar">S</div><div><strong>Studio personnel</strong><small>Offre gratuite</small></div><Ellipsis size={18} /></div>
+        <div className="side-label">ESPACE DE TRAVAIL</div>
+        <nav className="side-nav">
+          <SideButton active={view === "dashboard"} icon={<Grid2X2 size={17} />} label="Mes créations" onClick={() => setView("dashboard")} />
+          <SideButton active={view === "templates"} icon={<LayoutTemplate size={17} />} label="Modèles" onClick={() => setView("templates")} />
+          <SideButton active={view === "feedback"} icon={<Lightbulb size={17} />} label="Demandes & idées" onClick={() => setView("feedback")} badge="3" />
+          <SideButton active={view === "admin"} icon={<ShieldCheck size={17} />} label="Administration" onClick={() => setView("admin")} />
+        </nav>
+        <div className="side-label folder-label">VOS DOSSIERS <Plus size={14} /></div>
+        <button className="nav-item folder"><FolderOpen size={16} /> Mes favoris</button>
+        <button className="nav-item folder"><FolderOpen size={16} /> Sans catégorie</button>
+        <div className="sidebar-bottom">
+          <div className="storage-label"><span>Stockage</span><span>24 %</span></div><div className="storage-track"><i /></div>
+          <SideButton active={view === "settings"} icon={<Settings size={17} />} label="Paramètres" onClick={() => setView("settings")} />
+          <div className="profile"><div className="profile-avatar">{user?.email?.[0]?.toUpperCase() ?? "S"}</div><div><strong>{user?.email ?? "Sophie Martin"}</strong><small>{isAdmin ? "Administratrice" : "Compte personnel"}</small></div>{supabase && user && <button aria-label="Déconnexion" className="icon-button" onClick={() => { if (supabase) void supabase.auth.signOut(); }}><LogOut size={15} /></button>}</div>
+        </div>
+      </aside>
+      <main className="main-area">
+        <header className="topbar">
+          <button className="mobile-menu icon-button" aria-label="Ouvrir le menu" onClick={() => setMobileMenu(true)}><Menu size={19} /></button>
+          <div className="breadcrumbs"><span>Espace de travail</span><span className="crumb-slash">/</span><strong>{view === "editor" ? activeDeck?.title : title}</strong></div>
+          {view === "editor" && activeDeck ? <div className="editor-top-actions"><span className="saved"><Check size={14} /> Enregistré</span><button className="button subtle" onClick={() => setView("presentation")}><Presentation size={16} /> Présenter</button><button className="button primary small-button" onClick={() => { const shared = !activeDeck.shared; updateDeck({ ...activeDeck, shared }); if (shared) { const url = new URL(location.href); url.searchParams.set("deck", activeDeck.id); void navigator.clipboard.writeText(url.toString()).then(() => toast("Carte partagée : le lien a été copié.")).catch(() => toast("Carte partagée. Copiez le lien depuis la barre d’adresse.")); } else toast("Partage désactivé."); }}><Share2 size={15} /> {activeDeck.shared ? "Partagée" : "Partager"}</button></div> : <div className="top-actions"><button className="icon-button" aria-label="Aide" onClick={() => toast("Centre d’aide bientôt disponible.")}><CircleHelp size={18} /></button><button className="icon-button" aria-label="Notifications" onClick={() => setView("feedback")}><Bell size={18} /></button><button className="theme-toggle icon-button" aria-label="Changer le thème" onClick={() => setDark(!dark)}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button><button className="button primary small-button" onClick={() => openEditor()}><Plus size={16} /> Créer</button></div>}
+        </header>
+        {view === "dashboard" && <Dashboard decks={filteredDecks} query={query} setQuery={setQuery} listMode={listMode} setListMode={setListMode} onOpen={openEditor} onDelete={deleteDeck} onDuplicate={duplicateDeck} onTemplates={() => setView("templates")} />}
+        {view === "editor" && activeDeck && card && <Editor deck={activeDeck} cardIndex={selectedCard} setCardIndex={setSelectedCard} updateDeck={updateDeck} addElement={addElement} changeElement={changeElement} flags={flags} onFeedback={() => setView("feedback")} />}
+        {view === "templates" && <Templates onUse={(deck) => openEditor({ ...deck, id: crypto.randomUUID(), shared: false, updated_at: new Date().toISOString() })} />}
+        {view === "feedback" && <FeedbackPage items={feedbackItems} form={feedback} setForm={setFeedback} onSubmit={createFeedback} />}
+        {view === "admin" && <AdminPage decks={decks} flags={flags} setFlags={toggleFeatureFlag} isAdmin={isAdmin} />}
+        {view === "settings" && <SettingsPage user={user} dark={dark} setDark={setDark} onAuth={authenticate} />}
+      </main>
+      {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice("")} aria-label="Fermer"><X size={14} /></button></div>}
+        <AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} />
+    </div>
+  );
+}
+
+function SideButton({ active, icon, label, badge, onClick }: { active: boolean; icon: React.ReactNode; label: string; badge?: string; onClick: () => void }) {
+  return <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}>{icon}<span>{label}</span>{badge && <small className="nav-badge">{badge}</small>}</button>;
+}
+
+function AuthDialog({ mode, setMode, onSubmit }: { mode: AuthMode | null; setMode: (mode: AuthMode | null) => void; onSubmit: (mode: AuthMode, email: string, password: string) => Promise<string> }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!mode) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMode(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mode, setMode]);
+  useEffect(() => {
+    setMessage("");
+    setPassword("");
+  }, [mode]);
+  if (!mode) return null;
+  const title = mode === "signin" ? "Ravi·e de vous revoir." : mode === "signup" ? "Créez votre espace." : "Retrouvons votre accès.";
+  return <div className="auth-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setMode(null); }}><section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="auth-close icon-button" aria-label="Fermer" onClick={() => setMode(null)}><X size={18} /></button><span className="brand-mark auth-mark">C</span><h2 id="auth-title">{title}</h2><p>{mode === "forgot" ? "Nous vous enverrons un lien sécurisé par e-mail." : "Un espace pour créer, apprendre et partager."}</p><form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMessage(""); try { setMessage(await onSubmit(mode, email, password)); } catch (error) { setMessage(error instanceof Error ? error.message : "Une erreur inattendue est survenue."); } finally { setBusy(false); } }}><label>ADRESSE E-MAIL<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="vous@exemple.fr" required /></label>{mode !== "forgot" && <label>MOT DE PASSE<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} placeholder="8 caractères minimum" required /></label>}{message && <div className={`auth-message ${message.includes("réussie") || message.includes("envoyé") ? "success" : ""}`} role="status">{message}</div>}<button className="button primary full-button" disabled={busy}>{busy ? "Veuillez patienter…" : mode === "signin" ? "Se connecter" : mode === "signup" ? "Créer mon compte" : "Envoyer le lien"}</button></form><div className="auth-switch">{mode === "signin" ? <><button onClick={() => setMode("forgot")}>Mot de passe oublié ?</button><span>Pas encore de compte ? <button onClick={() => setMode("signup")}>Inscrivez-vous</button></span></> : mode === "signup" ? <span>Vous avez déjà un compte ? <button onClick={() => setMode("signin")}>Connectez-vous</button></span> : <button onClick={() => setMode("signin")}>Retour à la connexion</button>}</div></section></div>;
+}
+
+function Landing({ onEnter, onAuth, decks, onOpen, onTemplates }: { onEnter: () => void; onAuth: (mode: "signin" | "signup" | "forgot") => void; decks: Deck[]; onOpen: (deck?: Deck) => void; onTemplates: () => void }) {
+  return <div className="landing">
+    <header className="landing-nav"><button className="brand"><span className="brand-mark">C</span><span>carteo</span></button><nav><a href="#fonctionnalites">Fonctionnalités</a><a href="#exemples">Exemples</a><a href="#idees">La communauté</a></nav><div className="landing-auth"><button className="button text-button" onClick={() => onAuth("signin")}>Connexion</button><button className="button primary" onClick={() => onAuth("signup")}>Créer un compte <ArrowRight size={16} /></button></div></header>
+    <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-dot" /> VOS IDÉES, EN MOUVEMENT</div><h1>Donnez vie à vos<br /><span>idées interactives.</span></h1><p>Créez des cartes qui captivent, font apprendre et donnent envie d’explorer. Simplement, ensemble.</p><div className="hero-cta"><button className="button primary large" onClick={onEnter}>Commencer gratuitement <ArrowRight size={17} /></button><button className="button video-cta" onClick={() => onOpen(decks[0])}><span className="play">▶</span> Voir la démo</button></div><div className="social-proof"><div className="avatars"><span>É</span><span>M</span><span>A</span><span>+</span></div><span>Rejoignez <b>2 400+</b> créateurs curieux</span></div></div>
+      <div className="hero-visual"><div className="visual-glow" /><div className="float-card mini-card"><div className="mini-icon">🌿</div><strong>La photosynthèse</strong><small>Comprendre en un clic</small><div className="mini-progress"><i /></div><div className="mini-foot"><span>3 cartes</span><span>↗</span></div></div><div className="demo-card"><div className="demo-toolbar"><span className="demo-dot" /><span className="demo-dot" /><span className="demo-dot" /><span className="demo-title">Les merveilles du vivant</span><Ellipsis size={17} /></div><div className="demo-art"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="sun-core">🌱</div><div className="art-label label-one"><span>✦</span> énergie solaire</div><div className="art-label label-two"><span>◉</span> chlorophylle</div><div className="art-label label-three"><span>↗</span> oxygène</div><div className="art-caption">La magie du vivant<br /><small>Découvrez comment les plantes respirent</small></div></div><div className="demo-footer"><span><span className="live-dot" /> INTERACTIF</span><span>01 <i /> 04</span><span>↗</span></div></div><div className="float-card note-card"><Sparkles size={16} /><span>Une idée brillante !</span><b>✳</b></div><div className="visual-sticker">✳</div></div>
+    </section>
+    <div className="trusted"><span>POUR LES ESPRITS CURIEUX</span><div><b>✳ ÉDUCATION</b><b>◈ CRÉATION</b><b>⌘ FORMATION</b><b>◉ CULTURE</b><b>↗ PARTAGE</b></div></div>
+    <section className="features-section" id="fonctionnalites"><div className="section-heading"><span className="eyebrow">TOUT COMMENCE PAR UNE CARTE</span><h2>Facile à créer. <span>Impossible à oublier.</span></h2><p>Des outils puissants, une expérience qui reste simple. Le meilleur de vos idées, sans la complexité.</p></div><div className="feature-cards"><Feature icon={<WandSparkles />} color="violet" title="Créez sans limites" body="Assemblez textes, images et interactions dans un studio intuitif. Votre imagination fait le reste." /><Feature icon={<BookOpen />} color="green" title="Faites apprendre" body="Révélations, quiz, flashcards : transformez l’information en expérience mémorable." /><Feature icon={<Share2 />} color="orange" title="Partagez partout" body="Un lien suffit pour inviter, présenter ou publier vos créations où vous voulez." /></div></section>
+    <section className="examples-section" id="exemples"><div className="section-row"><div><span className="eyebrow">UN PEU D’INSPIRATION</span><h2>Des cartes qui ont <span>quelque chose à dire.</span></h2></div><button className="button outline" onClick={onTemplates}>Voir tous les modèles <ArrowRight size={15} /></button></div><div className="example-grid">{decks.slice(0, 3).map((deck, index) => <button className={`example-card example-${index}`} key={deck.id} onClick={() => onOpen(deck)}><div className="example-art"><span>{deck.thumbnail}</span><small>{deck.category}</small></div><div className="example-meta"><div><strong>{deck.title}</strong><small>{index === 0 ? "Une aventure à découvrir" : index === 1 ? "Testez vos connaissances" : "Une exploration visuelle"}</small></div><ArrowRight size={16} /></div></button>)}</div></section>
+    <section className="community-cta" id="idees"><div className="community-icon"><Lightbulb size={23} /></div><div><h2>Une idée pour Carteo ?</h2><p>Proposez des outils, votez pour vos favoris et aidez-nous à construire la suite.</p></div><button className="button primary" onClick={onEnter}>Rejoindre la communauté <ArrowRight size={16} /></button></section>
+    <footer className="landing-footer"><button className="brand"><span className="brand-mark">C</span><span>carteo</span></button><span>Fait avec curiosité, partout en France.</span><span>© 2026 Carteo</span></footer>
+  </div>;
+}
+function Feature({ icon, color, title, body }: { icon: React.ReactNode; color: string; title: string; body: string }) {
+  return <article className="feature-card"><div className={`feature-icon ${color}`}>{icon}</div><h3>{title}</h3><p>{body}</p></article>;
+}
+
+function Dashboard({ decks, query, setQuery, listMode, setListMode, onOpen, onDelete, onDuplicate, onTemplates }: { decks: Deck[]; query: string; setQuery: (value: string) => void; listMode: boolean; setListMode: (value: boolean) => void; onOpen: (deck?: Deck) => void; onDelete: (deck: Deck) => void; onDuplicate: (deck: Deck) => void; onTemplates: () => void }) {
+  const [menu, setMenu] = useState<string | null>(null);
+  const today = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" }).format(new Date()).toLocaleUpperCase("fr-FR");
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">{today} <span>✳</span> BON RETOUR, SOPHIE</p><h1>Vos idées prennent forme.</h1><p className="page-subtitle">Retrouvez vos créations et continuez là où vous en étiez.</p></div><button className="button primary" onClick={() => onOpen()}><Plus size={17} /> Nouvelle carte</button></div>
+    <div className="dashboard-welcome"><div className="welcome-art"><span>✦</span><i>✳</i><b>✧</b></div><div><span className="welcome-kicker">VOTRE ESPACE CRÉATIF</span><h2>Chaque grande idée commence<br />par une première carte.</h2><p>Créez une expérience interactive en quelques minutes.</p><button className="button white-button" onClick={() => onOpen()}>Créer ma première carte <ArrowRight size={15} /></button></div><div className="welcome-count"><strong>{decks.length.toString().padStart(2, "0")}</strong><span>créations<br />dans votre espace</span></div></div>
+    <div className="list-heading"><div><h2>Récemment modifiées</h2><span className="count-pill">{decks.length}</span></div><div className="list-tools"><label className="searchbox"><Search size={16} /><input placeholder="Rechercher une carte..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label><button className="icon-button bordered" aria-label="Filtres" onClick={() => setQuery("")}><Filter size={16} /></button><button className={`icon-button bordered ${listMode ? "selected" : ""}`} aria-label="Changer l’affichage" onClick={() => setListMode(!listMode)}>{listMode ? <Grid2X2 size={16} /> : <List size={16} />}</button><button className="sort-button"><ArrowDownUp size={14} /> Modifiées récemment <ChevronDown size={14} /></button></div></div>
+    {decks.length ? <div className={listMode ? "deck-list" : "deck-grid"}>{decks.map((deck, index) => <article className={`deck-card ${listMode ? "in-list" : ""}`} key={deck.id}><button className={`deck-cover cover-${index % 4}`} onClick={() => onOpen(deck)}><div className="cover-top"><span className="cover-category">{deck.category ?? "Sans catégorie"}</span><span className="cover-emoji">{deck.thumbnail ?? "✦"}</span></div><div className="cover-copy"><span>CARTE INTERACTIVE</span><strong>{deck.title}</strong><i>✳</i></div><div className="cover-bottom"><span>{deck.payload.cards.length} cartes</span><span>✧ CARTEO</span></div></button><div className="deck-details"><button className="deck-name" onClick={() => onOpen(deck)}>{deck.title}</button><button className="more-menu icon-button" aria-label={`Options ${deck.title}`} onClick={() => setMenu(menu === deck.id ? null : deck.id)}><MoreHorizontal size={19} /></button>{menu === deck.id && <div className="context-menu"><button onClick={() => { onOpen(deck); setMenu(null); }}><AlignLeft size={14} /> Renommer / modifier</button><button onClick={() => { onDuplicate(deck); setMenu(null); }}><Copy size={14} /> Dupliquer</button><button onClick={() => { onDelete(deck); setMenu(null); }} className="danger"><Trash2 size={14} /> Supprimer</button></div>}<div className="deck-subline"><span>{deck.payload.cards.length} cartes · Modifié aujourd’hui</span><span className={deck.shared ? "shared-pill" : "private-pill"}>{deck.shared ? "↗ Partagée" : "Privée"}</span></div></div></article>)}
+      <button className="new-deck-card" onClick={onTemplates}><span className="plus-circle"><Plus size={20} /></span><strong>Partir d’un modèle</strong><small>Choisissez une base à personnaliser</small><span className="model-link">Explorer les modèles <ArrowRight size={14} /></span></button></div> : <div className="empty-state"><div>⌕</div><h3>Aucune création trouvée</h3><p>Essayez un autre mot-clé ou créez une nouvelle carte.</p><button className="button primary" onClick={() => onOpen()}>Créer une carte</button></div>}
+    <div className="quick-stats"><div><span className="stat-icon purple"><FilePlus2 size={17} /></span><div><strong>{decks.length} créations</strong><small>dans votre espace</small></div></div><div><span className="stat-icon mint"><Share2 size={17} /></span><div><strong>{decks.filter((deck) => deck.shared).length} partagées</strong><small>prêtes à être découvertes</small></div></div><div><span className="stat-icon peach"><Clock3 size={17} /></span><div><strong>12 min</strong><small>temps de création économisé</small></div></div><button onClick={onTemplates}>Besoin d’inspiration ? <ArrowRight size={14} /></button></div>
+  </section>;
+}
+
+function Editor({ deck, cardIndex, setCardIndex, updateDeck, addElement, changeElement, flags, onFeedback }: { deck: Deck; cardIndex: number; setCardIndex: (index: number) => void; updateDeck: (deck: Deck) => void; addElement: (type: CardElement["type"]) => void; changeElement: (id: string, patch: Partial<CardElement>) => void; flags: FeatureFlag[]; onFeedback: () => void }) {
+  const card = deck.payload.cards[cardIndex];
+  const [tab, setTab] = useState<"insert" | "style">("insert");
+  const [active, setActive] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(80);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const enabled = (key: string) => flags.find((flag) => flag.key === key)?.enabled;
+  const updateCard = (patch: Partial<typeof card>) => updateDeck({ ...deck, updated_at: new Date().toISOString(), payload: { cards: deck.payload.cards.map((item, index) => index === cardIndex ? { ...item, ...patch } : item) } });
+  const useImage = (file?: File) => {
+    if (!file || file.size > 5 * 1024 * 1024) return alert("Choisissez une image de moins de 5 Mo.");
+    const reader = new FileReader();
+    reader.onload = () => updateCard({ bgImg: String(reader.result) });
+    reader.readAsDataURL(file);
+  };
+  return <div className="editor-layout">
+    <aside className="editor-tools"><div className="editor-tabs"><button className={tab === "insert" ? "active" : ""} onClick={() => setTab("insert")}>Insérer</button><button className={tab === "style" ? "active" : ""} onClick={() => setTab("style")}>Style</button></div>
+      {tab === "insert" ? <><div className="tool-section-label">ÉLÉMENTS</div><div className="tool-grid">
+        {enabled("text") && <ToolButton icon={<Type />} label="Texte" onClick={() => addElement("text")} />}
+        {enabled("image") && <ToolButton icon={<Image />} label="Image" onClick={() => fileRef.current?.click()} />}
+        {enabled("shape") && <ToolButton icon={<span className="shapes-icon">◈</span>} label="Forme" onClick={() => addElement("shape")} />}
+        {enabled("reveal") && <ToolButton icon={<Sparkles />} label="Révélation" onClick={() => addElement("reveal")} />}
+        {enabled("quiz") && <ToolButton icon={<CircleHelp />} label="Quiz" onClick={() => addElement("quiz")} />}
+        {enabled("audio") && <ToolButton icon={<span>♫</span>} label="Audio" onClick={() => alert("L’outil audio arrive bientôt.")} />}
+      </div><button className="upload-zone" onClick={() => fileRef.current?.click()}><Upload size={19} /><strong>Importer un média</strong><small>PNG, JPG jusqu’à 5 Mo</small></button><input ref={fileRef} hidden type="file" accept="image/*" onChange={(event) => useImage(event.target.files?.[0])} /><div className="editor-tip"><Sparkles size={15} /><div><strong>Astuce du jour</strong><p>Rendez votre carte vivante avec une révélation au clic.</p></div></div></> : <div className="style-controls"><label>Couleur de fond<input type="color" value={card.bg.startsWith("#") ? card.bg : "#f1f0ff"} onChange={(event) => updateCard({ bg: event.target.value })} /></label><label>Image de fond<button className="button outline" onClick={() => fileRef.current?.click()}><Image size={15} /> Choisir une image</button></label><label>Format<select><option>Présentation 16:9</option><option>Classique 4:3</option><option>Carré 1:1</option><option>Vertical 9:16</option></select></label><div className="palette-label">PALETTES</div><div className="swatches">{["#dce5ff", "#d9f1e7", "#fde4db", "#f4e3fb", "#fff1ce", "#1e2947"].map((color) => <button key={color} style={{ background: color }} onClick={() => updateCard({ bg: color })} aria-label={`Fond ${color}`} />)}</div></div>}
+      <div className="tool-bottom"><button onClick={onFeedback}><MessageSquare size={15} /> Une idée ? Envoyez-nous un retour</button></div>
+    </aside>
+    <section className="editor-workspace"><div className="canvas-toolbar"><div><button className="icon-button" aria-label="Annuler"><Undo2 size={16} /></button><button className="icon-button disabled" aria-label="Rétablir"><Undo2 size={16} /></button><span className="toolbar-separator" /><button className="zoom-control" onClick={() => setZoom(zoom >= 110 ? 60 : zoom + 10)}><span>−</span> {zoom}% <span>+</span></button></div><div><button className="icon-button" aria-label="Ajuster"><PanelLeftClose size={16} /></button><button className="button subtle compact"><Download size={15} /> Exporter</button></div></div>
+      <div className="canvas-wrap"><div className="canvas" style={{ background: card.bgImg ? `center / cover url(${card.bgImg})` : card.bg, transform: `scale(${zoom / 80})` }} onClick={() => setActive(null)}>
+        <div className="canvas-label">{card.title}</div>
+        {card.els.map((element) => <div key={element.id} className={`canvas-element ${active === element.id ? "element-selected" : ""}`} style={{ left: `${element.x}%`, top: `${element.y}%`, color: element.color, fontSize: `${element.size}px` }} onClick={(event) => { event.stopPropagation(); setActive(element.id); }}><div contentEditable suppressContentEditableWarning onBlur={(event) => changeElement(element.id, { text: event.currentTarget.textContent ?? "" })}>{element.text}</div>{active === element.id && <span className="selection-handle">✧</span>}</div>)}
+        {!card.els.length && <div className="canvas-empty"><span>✳</span><strong>Votre prochaine idée commence ici.</strong><small>Ajoutez un texte ou une image pour démarrer.</small></div>}
+        <span className="canvas-watermark">CARTEO ✳</span>
+      </div></div>
+      <div className="filmstrip"><div className="filmstrip-label"><span>VOS CARTES</span><button className="icon-button" aria-label="Ajouter une carte" onClick={() => { const cards = [...deck.payload.cards, newCard(deck.payload.cards.length)]; updateDeck({ ...deck, payload: { cards } }); setCardIndex(cards.length - 1); }}><Plus size={16} /></button></div><div className="thumbnail-row">{deck.payload.cards.map((item, index) => <button key={item.id} className={`card-thumb ${index === cardIndex ? "current" : ""}`} onClick={() => setCardIndex(index)}><span style={{ background: item.bg }}>{item.els.length ? item.els[0].text.slice(0, 25) : "✳"}</span><small>{String(index + 1).padStart(2, "0")}</small></button>)}<button className="add-thumb" onClick={() => { const cards = [...deck.payload.cards, newCard(deck.payload.cards.length)]; updateDeck({ ...deck, payload: { cards } }); setCardIndex(cards.length - 1); }}><Plus size={18} /><span>Nouvelle carte</span></button></div></div>
+    </section>
+    <aside className="properties-panel"><div className="properties-heading"><strong>{active ? "Élément" : "Propriétés"}</strong><button className="icon-button" aria-label="Plus d’options"><Ellipsis size={17} /></button></div>{active ? <ElementProperties element={card.els.find((item) => item.id === active)!} onChange={(patch) => changeElement(active, patch)} onDelete={() => { updateCard({ els: card.els.filter((item) => item.id !== active) }); setActive(null); }} /> : <><div className="properties-card-icon">✳</div><h3>{card.title}</h3><p className="property-help">Sélectionnez un élément sur la carte pour modifier ses propriétés.</p><div className="property-divider" /><label className="property-label">TITRE DE LA CARTE<input value={card.title} onChange={(event) => updateCard({ title: event.target.value })} /></label><label className="property-label">ARRIÈRE-PLAN<div className="bg-picker"><span style={{ background: card.bg }} /><span>Couleur unie</span><button onClick={() => setTab("style")}>Modifier</button></div></label><div className="property-divider" /><div className="property-info"><span>✧</span><p><strong>Une belle histoire</strong><br />se construit carte après carte.</p></div></>}</aside>
+  </div>;
+}
+function ToolButton({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return <button className="tool-button" onClick={onClick}>{icon}<span>{label}</span></button>;
+}
+function ElementProperties({ element, onChange, onDelete }: { element: CardElement; onChange: (patch: Partial<CardElement>) => void; onDelete: () => void }) {
+  return <div className="element-properties"><label className="property-label">CONTENU<textarea value={element.text} onChange={(event) => onChange({ text: event.target.value })} rows={4} /></label><label className="property-label">TAILLE<input type="range" min="14" max="64" value={element.size ?? 24} onChange={(event) => onChange({ size: Number(event.target.value) })} /></label><label className="property-label">COULEUR<input type="color" value={element.color ?? "#292b3a"} onChange={(event) => onChange({ color: event.target.value })} /></label>{element.type === "reveal" && <label className="property-label">TEXTE RÉVÉLÉ<input value={element.reveal?.text ?? ""} placeholder="Réponse après clic" onChange={(event) => onChange({ reveal: { text: event.target.value } })} /></label>}<button className="delete-element" onClick={onDelete}><Trash2 size={15} /> Supprimer l’élément</button></div>;
+}
+
+function Templates({ onUse }: { onUse: (deck: Deck) => void }) {
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">VOTRE PROCHAIN DÉPART</p><h1>Une bonne idée, ça se partage.</h1><p className="page-subtitle">Choisissez un modèle, puis faites-le vôtre.</p></div></div><div className="category-pills"><button className="selected">Tout explorer</button><button>Éducation</button><button>Création</button><button>Quiz & jeux</button><button>Culture</button></div><div className="template-grid">{initialDecks.map((deck, index) => <article className="template-card" key={deck.id}><div className={`template-cover cover-${index % 4}`}><span>{deck.thumbnail}</span><small>{deck.category}</small><b>{deck.title}</b><button onClick={() => onUse(deck)}>Utiliser ce modèle <ArrowRight size={14} /></button></div><div className="template-info"><div><strong>{deck.title}</strong><small>{deck.payload.cards.length} cartes · Par Carteo</small></div><button className="icon-button" aria-label="Plus d’options"><Ellipsis size={18} /></button></div></article>)}</div></section>;
+}
+
+function FeedbackPage({ items, form, setForm, onSubmit }: { items: { title: string; type: string; status: string; votes: number; by: string }[]; form: { type: string; title: string; message: string }; setForm: (value: { type: string; title: string; message: string }) => void; onSubmit: () => void }) {
+  const [roadmap, setRoadmap] = useState(false);
+  const [voted, setVoted] = useState<string[]>([]);
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">CONSTRUISONS CARTEO ENSEMBLE</p><h1>Demandes & idées</h1><p className="page-subtitle">Vos retours font grandir Carteo. Votez pour les idées qui vous parlent.</p></div><button className="button primary" onClick={() => document.getElementById("feedback-form")?.scrollIntoView({ behavior: "smooth" })}><Plus size={16} /> Proposer une idée</button></div><div className="feedback-toolbar"><label className="searchbox"><Search size={16} /><input placeholder="Rechercher une idée..." /></label><select aria-label="Trier les demandes"><option>Les plus votées</option><option>Les plus récentes</option></select><button className={`button outline ${roadmap ? "selected" : ""}`} onClick={() => setRoadmap(!roadmap)}><Grid2X2 size={15} /> {roadmap ? "Liste" : "Feuille de route"}</button></div>
+    {roadmap ? <div className="roadmap">{["nouveau", "planifié", "en cours", "terminé"].map((status) => <div className="roadmap-column" key={status}><h3>{status}<span>{items.filter((item) => item.status === status).length}</span></h3>{items.filter((item) => item.status === status).map((item) => <article key={item.title}><strong>{item.title}</strong><small>{item.type}</small></article>)}</div>)}</div> : <div className="feedback-layout"><div className="feedback-list">{items.map((item) => <article className="feedback-item" key={item.title}><button className={`vote-button ${voted.includes(item.title) ? "voted" : ""}`} onClick={() => setVoted((values) => values.includes(item.title) ? values.filter((value) => value !== item.title) : [...values, item.title])}><span>▲</span>{item.votes + (voted.includes(item.title) ? 1 : 0)}</button><div className="feedback-copy"><strong>{item.title}</strong><p>Partagez vos idées et contribuez à façonner la prochaine version de Carteo.</p><div><span className="tag">{item.type}</span><span className={`status-tag ${item.status.replaceAll(" ", "-")}`}>{item.status}</span><small>Proposé par {item.by} · 2 commentaires</small></div></div><button className="icon-button" aria-label="Voir les commentaires"><MessageSquare size={16} /></button></article>)}</div><form id="feedback-form" className="feedback-form" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}><h3>Votre idée compte.</h3><p>Une petite suggestion peut faire une grande différence.</p><label>TYPE DE DEMANDE<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}><option value="outil">Nouvel outil</option><option value="fonctionnalité">Fonctionnalité</option><option value="bug">Signaler un bug</option><option value="autre">Autre</option></select></label><label>VOTRE IDÉE<input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Ex. Importer des fichiers PDF" maxLength={120} required /></label><label>UN PEU PLUS DE DÉTAIL<textarea value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} placeholder="Comment cela vous aiderait-il ?" rows={4} maxLength={3000} required /></label><button className="button primary full-button">Envoyer mon idée <ArrowRight size={15} /></button></form></div>}
+  </section>;
+}
+
+function AdminPage({ decks, flags, setFlags, isAdmin }: { decks: Deck[]; flags: FeatureFlag[]; setFlags: (key: string, enabled: boolean) => void; isAdmin: boolean }) {
+  const [tab, setTab] = useState("Vue d’ensemble");
+  if (!isAdmin) return <section className="page-content"><div className="empty-state admin-locked"><ShieldCheck size={36} /><h3>Accès réservé</h3><p>Connectez-vous avec un compte administrateur pour accéder à cette section.</p></div></section>;
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">ESPACE SÉCURISÉ</p><h1>Administration</h1><p className="page-subtitle">Gérez votre communauté et façonnez l’expérience Carteo.</p></div><button className="button outline"><Download size={15} /> Exporter le rapport</button></div><div className="admin-tabs">{["Vue d’ensemble", "Utilisateurs", "Créations", "Demandes", "Outils"].map((item) => <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>)}</div>{tab === "Vue d’ensemble" ? <><div className="admin-stats"><Stat label="Utilisateurs" value="2 481" change="+12,8 %" icon={<Users />} /><Stat label="Créations" value={String(decks.length)} change="+8,2 %" icon={<FilePlus2 />} /><Stat label="Partagées" value={String(decks.filter((item) => item.shared).length)} change="+4,6 %" icon={<Share2 />} /><Stat label="Demandes à traiter" value="12" change="3 nouvelles" icon={<Lightbulb />} /></div><div className="admin-columns"><article className="admin-panel"><div><h3>Activité de la communauté</h3><span>7 derniers jours <ChevronDown size={14} /></span></div><div className="chart"><div className="chart-y"><span>120</span><span>80</span><span>40</span><span>0</span></div><div className="chart-lines"><i /><i /><i /><i /><div className="bars">{[34, 52, 45, 70, 54, 84, 67, 94, 58, 76, 62, 88, 70, 99].map((height, index) => <span key={index} style={{ height: `${height}%` }} />)}</div></div></div><div className="chart-labels"><span>Lun.</span><span>Mar.</span><span>Mer.</span><span>Jeu.</span><span>Ven.</span><span>Sam.</span><span>Dim.</span></div></article><article className="admin-panel"><h3>Demandes récentes <button onClick={() => setTab("Demandes")}>Tout voir <ArrowRight size={13} /></button></h3>{["Importer un PDF", "Mode collaboratif", "Polices manuscrites"].map((item, index) => <div className="recent-request" key={item}><span className={`request-dot dot-${index}`} /><div><strong>{item}</strong><small>Il y a {index + 2} h · {21 - index * 4} votes</small></div><span className="status-tag nouveau">nouveau</span></div>)}</article></div></> : tab === "Outils" ? <div className="flags-panel"><div><h3>Outils de l’éditeur</h3><p>Activez les outils disponibles dans l’éditeur. Les modifications s’appliquent à tous les membres.</p></div>{flags.map((flag) => <label className="flag-row" key={flag.key}><span><strong>{flag.label}</strong><small>Identifiant : {flag.key}</small></span><input type="checkbox" checked={flag.enabled} onChange={(event) => setFlags(flag.key, event.target.checked)} /></label>)}</div> : <div className="admin-placeholder"><span>✳</span><h3>{tab} de Carteo</h3><p>Cette vue sera disponible après la configuration Supabase et l’activation du rôle administrateur.</p></div>}</section>;
+}
+function Stat({ label, value, change, icon }: { label: string; value: string; change: string; icon: React.ReactNode }) {
+  return <article className="admin-stat"><span className="stat-icon purple">{icon}</span><span>{label}</span><strong>{value}</strong><small>{change}</small></article>;
+}
+
+function SettingsPage({ user, dark, setDark, onAuth }: { user: { id: string; email?: string } | null; dark: boolean; setDark: (value: boolean) => void; onAuth: (mode: "signin" | "signup" | "forgot") => void }) {
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">VOTRE ESPACE, VOS RÈGLES</p><h1>Paramètres</h1><p className="page-subtitle">Personnalisez votre expérience Carteo.</p></div></div><div className="settings-card"><h3>Profil</h3><p>Informations de votre compte personnel.</p><div className="settings-field"><span>Adresse e-mail</span><strong>{user?.email ?? "sophie.martin@example.com"}</strong><button onClick={() => !user && onAuth("signin")}>Modifier</button></div><div className="settings-field"><span>Mot de passe</span><strong>••••••••••••</strong><button onClick={() => onAuth("forgot")}>Réinitialiser</button></div></div><div className="settings-card"><h3>Préférences</h3><p>Choisissez votre ambiance et vos réglages.</p><div className="settings-field"><span><strong>Thème sombre</strong><small>Adaptez l’interface à vos préférences.</small></span><button className={`switch ${dark ? "on" : ""}`} onClick={() => setDark(!dark)} aria-label="Basculer le thème"><i /></button></div></div><div className="settings-card danger-zone"><h3>Zone sensible</h3><p>Les actions ci-dessous sont définitives.</p><div className="settings-field"><span><strong>Supprimer mon compte</strong><small>Votre compte et vos données personnelles seront supprimés.</small></span><button onClick={() => alert("La suppression du compte doit être configurée côté serveur.")}>Supprimer mon compte</button></div></div></section>;
+}
+
+function PresentationMode({ deck, index, setIndex, exit }: { deck: Deck; index: number; setIndex: (index: number) => void; exit: () => void }) {
+  const [revealed, setRevealed] = useState<string[]>([]);
+  const current = deck.payload.cards[index];
+  const touchStart = useRef<number | null>(null);
+  return <main className="presentation-screen" onTouchStart={(event) => { touchStart.current = event.touches[0].clientX; }} onTouchEnd={(event) => { if (touchStart.current === null) return; const delta = event.changedTouches[0].clientX - touchStart.current; if (Math.abs(delta) > 60) setIndex(Math.max(0, Math.min(deck.payload.cards.length - 1, index + (delta < 0 ? 1 : -1)))); touchStart.current = null; }}>
+    <header><span className="presentation-brand"><span className="brand-mark">C</span> carteo</span><span>{deck.title}</span><button className="icon-button" aria-label="Quitter la présentation" onClick={exit}><X size={19} /></button></header><div className="presentation-progress"><i style={{ width: `${((index + 1) / deck.payload.cards.length) * 100}%` }} /></div>
+    <div className="present-card" style={{ background: current.bgImg ? `center / cover url(${current.bgImg})` : current.bg }}><span className="present-index">{String(index + 1).padStart(2, "0")} / {String(deck.payload.cards.length).padStart(2, "0")}</span><h1>{current.title}</h1>{current.els.map((item) => <button key={item.id} className={`present-element ${item.type === "reveal" ? "reveal-card" : ""}`} style={{ color: item.color, fontSize: `clamp(20px, ${item.size ?? 28}px, 60px)` }} onClick={() => item.type === "reveal" && setRevealed((items) => items.includes(item.id) ? items.filter((id) => id !== item.id) : [...items, item.id])}>{item.type === "reveal" && revealed.includes(item.id) ? item.reveal?.text ?? item.text : item.text}</button>)}</div>
+    <footer><button className="button outline" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0}><ArrowLeft size={16} /> Précédente</button><div className="presentation-dots">{deck.payload.cards.map((item, itemIndex) => <button key={item.id} className={itemIndex === index ? "active" : ""} onClick={() => setIndex(itemIndex)} aria-label={`Carte ${itemIndex + 1}`} />)}</div><button className="button primary" onClick={() => setIndex(Math.min(deck.payload.cards.length - 1, index + 1))} disabled={index === deck.payload.cards.length - 1}>Suivante <ArrowRight size={16} /></button></footer>
+  </main>;
+}
+
+export default App;
