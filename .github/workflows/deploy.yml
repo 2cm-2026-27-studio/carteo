@@ -31,6 +31,8 @@ jobs:
         run: npm run build
       - name: Préparer GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - name: Téléverser le site
         uses: actions/upload-pages-artifact@v3
         with:
