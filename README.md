@@ -55,11 +55,17 @@ Importez le dépôt GitHub dans Vercel, choisissez **Vite**, gardez `npm run bui
 
 Importez le dépôt, utilisez `npm run build` comme commande de build et `dist` comme répertoire de publication. Ajoutez les mêmes variables d’environnement. Une règle de redirection SPA est fournie dans `public/_redirects`.
 
-### Vercel
+### Publier sur GitHub Pages
 
-Importez le dépôt public `2cm-2026-27-studio/carteo` depuis [Vercel](https://vercel.com/new/import?s=github&repository-url=https%3A%2F%2Fgithub.com%2F2cm-2026-27-studio%2Fcarteo). Les réglages du projet sont détectés automatiquement : commande `npm run build`, répertoire de sortie `dist`, framework Vite. Les fichiers `vercel.json` et `vite.config.ts` assurent le chargement direct de l’application et de ses liens. La configuration Supabase est facultative pour le mode démo ; ajoutez `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` dans les paramètres Vercel pour activer le backend. À chaque push sur `main`, Vercel redéploiera le site.
+Le workflow `.github/workflows/deploy.yml` construit le site et publie le dossier `dist` sur la branche `gh-pages`. Pour le premier déploiement :
 
-La connexion au compte Vercel et la création du projet nécessitent une autorisation du propriétaire du compte. Aucun jeton Vercel n’est stocké dans ce dépôt.
+1. Dans l’onglet **Actions**, lancez **Publier le site → Run workflow → Run workflow**. Cela crée la branche `gh-pages`.
+2. Ouvrez **Settings → Pages** dans le dépôt.
+3. Sous **Build and deployment**, choisissez **Deploy from a branch**.
+4. Sélectionnez la branche **gh-pages**, le dossier **/(root)**, puis cliquez **Save**.
+5. Attendez la publication. Le site sera disponible à **https://2cm-2026-27-studio.github.io/carteo/**.
+
+Après cela, chaque mise à jour de `main` republie le site. Si un push ne lance pas le workflow, relancez-le depuis **Actions**. Le mode démo fonctionne sans réglage supplémentaire. Pour Auth et la base Supabase, ajoutez les secrets de dépôt `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` dans **Settings → Secrets and variables → Actions**. Ajoutez aussi `https://2cm-2026-27-studio.github.io` aux URL de redirection autorisées dans les réglages Auth de Supabase.
 
 ## Commandes
 
