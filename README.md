@@ -55,9 +55,11 @@ Importez le dépôt GitHub dans Vercel, choisissez **Vite**, gardez `npm run bui
 
 Importez le dépôt, utilisez `npm run build` comme commande de build et `dist` comme répertoire de publication. Ajoutez les mêmes variables d’environnement. Une règle de redirection SPA est fournie dans `public/_redirects`.
 
-### GitHub Pages
+### Vercel
 
-Le workflow `.github/workflows/deploy.yml` construit et publie le site sur GitHub Pages. La base Vite est réglée pour le dépôt `carteo`. Avant le premier déploiement, activez Pages depuis **Settings → Pages → Build and deployment → Source → GitHub Actions**. La permission de l’application GitHub de cette session ne permet pas de modifier ce réglage à votre place. Une fois la source sélectionnée, lancez le workflow **Publier le site** depuis l’onglet **Actions** (bouton **Run workflow**). Le site sera alors disponible à `https://2cm-2026-27-studio.github.io/carteo/` et les prochains pushes sur `main` le redéploieront automatiquement.
+Importez le dépôt public `2cm-2026-27-studio/carteo` depuis [Vercel](https://vercel.com/new/import?s=github&repository-url=https%3A%2F%2Fgithub.com%2F2cm-2026-27-studio%2Fcarteo). Les réglages du projet sont détectés automatiquement : commande `npm run build`, répertoire de sortie `dist`, framework Vite. Les fichiers `vercel.json` et `vite.config.ts` assurent le chargement direct de l’application et de ses liens. La configuration Supabase est facultative pour le mode démo ; ajoutez `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` dans les paramètres Vercel pour activer le backend. À chaque push sur `main`, Vercel redéploiera le site.
+
+La connexion au compte Vercel et la création du projet nécessitent une autorisation du propriétaire du compte. Aucun jeton Vercel n’est stocké dans ce dépôt.
 
 ## Commandes
 
