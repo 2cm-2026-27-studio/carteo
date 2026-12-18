@@ -1,8 +1,10 @@
 # Carteo
 
-Carteo est un studio en français pour créer des présentations interactives autour des livres, des lectures et des idées à partager. Le dépôt contient une application React + Vite + TypeScript, un éditeur visuel de base, un mode présentation, une galerie de modèles et une authentification Supabase. Le logo et l’icône fournis sont dans `public/`.
+Carteo est un studio en français pour créer et partager des présentations interactives. Le dépôt contient une application React + Vite + TypeScript, un éditeur visuel, un mode présentation, une galerie de modèles et une authentification Supabase. Les présentations peuvent servir à expliquer un sujet, présenter un projet ou raconter une histoire. Le logo et l’icône fournis sont dans `public/`.
 
 > **Périmètre livré :** il s’agit d’un socle fonctionnel, pas encore de tous les outils avancés listés dans le brief. L’éditeur prend en charge les cartes, textes, médias d’arrière-plan, formes, révélations et éléments de quiz. Les outils avancés non livrés (par exemple recadrage, vidéo, collaboration en direct, historique/restauration, export PDF/PNG/HTML, QR code, notifications temps réel, suspension de compte et les jeux complets) ne sont pas présentés comme opérationnels. Les outils optionnels sont désactivés par défaut dans les feature flags.
+
+Les demandes d’amélioration sont enregistrées dans Supabase. Les membres peuvent proposer une idée ou un outil, voter et suivre son statut ainsi que la réponse de l’équipe. Le panneau d’administration charge les profils et présentations à partir de Supabase : les administrateurs autorisés par les règles RLS peuvent consulter les présentations de tous les comptes, répondre aux demandes et activer les outils de l’éditeur.
 
 ## Démarrage local
 
@@ -33,9 +35,19 @@ Sans ces étapes, les comptes ne peuvent pas être créés ni utilisés. La page
 4. Dans le **SQL Editor** de Supabase, exécutez `supabase/migrations/202512180001_carteo_features.sql`, puis `supabase/seed.sql`.
 5. Dans **Authentication → URL Configuration**, définissez comme Site URL `https://2cm-2026-27-studio.github.io/carteo/` et ajoutez cette URL aux URL de redirection autorisées.
 6. Dans GitHub, ouvrez **Actions → Publier le site → Run workflow** pour reconstruire le site avec les secrets.
-7. Sur Carteo, clique **Créer ma carte → Créer mon compte**, inscris ton adresse et un mot de passe d’au moins 8 caractères, puis confirme ton adresse avec le courriel Supabase. Ensuite connecte-toi : tes présentations sont sauvegardées dans ton compte.
+7. Sur Carteo, crée un compte, confirme ton adresse avec le courriel Supabase, puis connecte-toi : tes présentations sont sauvegardées dans ton compte.
 
 Les tables `profiles`, `decks`, `images` et fonctions existantes ne sont pas recréées ni modifiées par la migration. Les stratégies RLS existantes sur ces tables doivent rester activées.
+
+### Utiliser l’administration
+
+1. Crée un compte dans Carteo et confirme son adresse e-mail.
+2. Dans le SQL Editor Supabase, donne le rôle `admin` à ce compte avec la fonction documentée ci-dessous.
+3. Reconnecte-toi : le menu **Administration** apparaît pour ce compte.
+4. Les onglets **Utilisateurs** et **Présentations** affichent les données renvoyées par Supabase. L’accès aux présentations d’autrui repose sur les politiques RLS existantes; n’accorde pas un rôle admin à un compte non fiable.
+5. Dans **Demandes**, modifie le statut et rédige une réponse. Celle-ci devient visible dans la boîte à idées. Dans **Outils**, active ou désactive les options de l’éditeur.
+
+Les nouvelles tables et politiques RLS sont définies dans `supabase/migrations/202512180001_carteo_features.sql`. Exécute cette migration avant de tester les votes ou l’administration.
 
 ### Créer le premier administrateur
 
@@ -89,7 +101,8 @@ carteo/
 │   ├── lib/{data,decks,supabase,types}.ts
 │   ├── App.tsx
 │   ├── main.tsx
-│   └── styles.css
+│   ├── styles.css
+│   └── studio.css
 ├── supabase/
 │   ├── migrations/202512180001_carteo_features.sql
 │   └── seed.sql

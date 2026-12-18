@@ -10,32 +10,32 @@ const card = (title: string, bg: string, text: string, color = "#ffffff") => ({
 
 export const initialDecks: Deck[] = [
   {
-    id: "le-petit-prince",
-    title: "Le Petit Prince · carnet de lecture",
+    id: "presentation-projet",
+    title: "Présenter une idée en 5 cartes",
     shared: true,
     updated_at: stamp,
-    category: "Littérature",
-    thumbnail: "🪐",
+    category: "Projet",
+    thumbnail: "✳",
     payload: {
       cards: [
         {
           id: crypto.randomUUID(),
-          title: "Un voyage de planète en planète",
-          bg: "#f3eadc",
+          title: "Une idée à partager",
+          bg: "#eceaff",
           els: [
-            { id: crypto.randomUUID(), type: "text", text: "Le Petit Prince · Antoine de Saint-Exupéry", x: 8, y: 13, color: "#17305a", size: 27 },
-            { id: crypto.randomUUID(), type: "reveal", text: "✦ La rose · découvrir", x: 13, y: 43, color: "#b45d66", size: 20, reveal: { text: "La rose rappelle au Petit Prince que l’on devient responsable de ce que l’on apprivoise." } },
-            { id: crypto.randomUUID(), type: "reveal", text: "✦ Le renard · découvrir", x: 55, y: 64, color: "#96653f", size: 20, reveal: { text: "Le renard lui apprend que l’essentiel est invisible pour les yeux." } },
+            { id: crypto.randomUUID(), type: "text", text: "Une présentation claire, une idée qui reste.", x: 8, y: 13, color: "#343060", size: 27 },
+            { id: crypto.randomUUID(), type: "reveal", text: "✦ Le problème · découvrir", x: 13, y: 43, color: "#6758d8", size: 20, reveal: { text: "Expliquez le besoin auquel votre idée répond et à qui elle s’adresse." } },
+            { id: crypto.randomUUID(), type: "reveal", text: "✦ La solution · découvrir", x: 55, y: 64, color: "#39846a", size: 20, reveal: { text: "Présentez votre proposition, ses bénéfices et la prochaine étape." } },
           ],
         },
-        card("Votre lecture en quelques cartes", "#dce9ff", "Ajoutez une citation, un personnage ou une question à découvrir.", "#17305a"),
+        card("Votre projet, étape par étape", "#dce9ff", "Contexte · idée · solution · résultat", "#17305a"),
       ],
     },
   },
-  { id: "cyrano", title: "Cyrano de Bergerac · les personnages", shared: true, updated_at: stamp, category: "Théâtre", thumbnail: "🎭", payload: { cards: [card("Cyrano de Bergerac", "#392d3c", "Un triangle amoureux, des mots qui touchent et un panache inoubliable."), card("Qui est qui ?", "#e9cda6", "Cyrano · Roxane · Christian") ] } },
+  { id: "systeme-solaire", title: "Le système solaire · visite guidée", shared: true, updated_at: stamp, category: "Sciences", thumbnail: "🪐", payload: { cards: [card("Voyage dans le système solaire", "#26365f", "Huit planètes, une étoile et des mondes à explorer."), card("À vous de jouer", "#dce9ff", "Quelle planète possède les anneaux les plus visibles ?") ] } },
   { id: "carnet-lecture", title: "Mon carnet de lecture", shared: false, updated_at: stamp, category: "Lecture", thumbnail: "📚", payload: { cards: [card("Un livre, mille idées", "#d7e8d5", "Présentez une lecture avec vos mots."), card("Ma citation préférée", "#f0d8c6", "Une phrase qui reste avec vous.") ] } },
-  { id: "quiz-roman", title: "Quiz : dans les coulisses d’un roman", shared: true, updated_at: stamp, category: "Quiz littéraire", thumbnail: "✍️", payload: { cards: [card("À vous de jouer", "#6672dc", "Qui raconte l’histoire ?"), card("La réponse", "#d9eee2", "Le narrateur nous guide dans le récit.") ] } },
-  { id: "album-jeunesse", title: "Un album jeunesse à raconter", shared: false, updated_at: stamp, category: "Jeunesse", thumbnail: "🦊", payload: { cards: [card("Il était une fois…", "#d8edf0", "Présentez un album scène par scène."), card("Et si on imaginait la suite ?", "#f7e0b5", "Ajoutez une question à vos lecteurs.") ] } },
+  { id: "quiz-culture", title: "Quiz de culture générale", shared: true, updated_at: stamp, category: "Quiz", thumbnail: "💡", payload: { cards: [card("À vous de jouer", "#6672dc", "Combien de côtés possède un hexagone ?"), card("La réponse", "#d9eee2", "Un hexagone possède six côtés.") ] } },
+  { id: "tutoriel-express", title: "Tutoriel express en 4 étapes", shared: false, updated_at: stamp, category: "Tutoriel", thumbnail: "✍️", payload: { cards: [card("Étape 1 · préparer", "#d8edf0", "Présentez le matériel ou les idées nécessaires."), card("Étape 2 · passer à l’action", "#f7e0b5", "Décomposez le processus en étapes simples.") ] } },
 ];
 
 export const featureFlags: FeatureFlag[] = [
