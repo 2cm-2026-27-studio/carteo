@@ -55,6 +55,10 @@ Importez le dépôt GitHub dans Vercel, choisissez **Vite**, gardez `npm run bui
 
 Importez le dépôt, utilisez `npm run build` comme commande de build et `dist` comme répertoire de publication. Ajoutez les mêmes variables d’environnement. Une règle de redirection SPA est fournie dans `public/_redirects`.
 
+### GitHub Pages
+
+Le workflow `.github/workflows/deploy.yml` construit et publie le site sur GitHub Pages. La base Vite est réglée pour le dépôt `carteo`. Avant le premier déploiement, activez Pages depuis **Settings → Pages → Build and deployment → Source → GitHub Actions**. La permission de l’application GitHub de cette session ne permet pas de modifier ce réglage à votre place. Une fois la source sélectionnée, lancez le workflow **Publier le site** depuis l’onglet **Actions** (bouton **Run workflow**). Le site sera alors disponible à `https://2cm-2026-27-studio.github.io/carteo/` et les prochains pushes sur `main` le redéploieront automatiquement.
+
 ## Commandes
 
 - `npm run dev` — serveur de développement
