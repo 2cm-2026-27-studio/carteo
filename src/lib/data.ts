@@ -10,32 +10,32 @@ const card = (title: string, bg: string, text: string, color = "#ffffff") => ({
 
 export const initialDecks: Deck[] = [
   {
-    id: "carteo-paris",
-    title: "Paris à explorer",
+    id: "le-petit-prince",
+    title: "Le Petit Prince · carnet de lecture",
     shared: true,
     updated_at: stamp,
-    category: "Géographie",
-    thumbnail: "🗺️",
+    category: "Littérature",
+    thumbnail: "🪐",
     payload: {
       cards: [
         {
           id: crypto.randomUUID(),
-          title: "Une balade interactive dans Paris",
-          bg: "#e5f1e7",
+          title: "Un voyage de planète en planète",
+          bg: "#f3eadc",
           els: [
-            { id: crypto.randomUUID(), type: "text", text: "Cliquez sur un lieu pour le découvrir", x: 8, y: 13, color: "#17305a", size: 28 },
-            { id: crypto.randomUUID(), type: "reveal", text: "Le Louvre · découvrir", x: 14, y: 43, color: "#185ee8", size: 19, reveal: { text: "Ancien palais royal devenu le plus grand musée d’art du monde." } },
-            { id: crypto.randomUUID(), type: "reveal", text: "Notre-Dame · découvrir", x: 55, y: 64, color: "#185ee8", size: 19, reveal: { text: "Une cathédrale gothique sur l’île de la Cité, au cœur de Paris." } },
+            { id: crypto.randomUUID(), type: "text", text: "Le Petit Prince · Antoine de Saint-Exupéry", x: 8, y: 13, color: "#17305a", size: 27 },
+            { id: crypto.randomUUID(), type: "reveal", text: "✦ La rose · découvrir", x: 13, y: 43, color: "#b45d66", size: 20, reveal: { text: "La rose rappelle au Petit Prince que l’on devient responsable de ce que l’on apprivoise." } },
+            { id: crypto.randomUUID(), type: "reveal", text: "✦ Le renard · découvrir", x: 55, y: 64, color: "#96653f", size: 20, reveal: { text: "Le renard lui apprend que l’essentiel est invisible pour les yeux." } },
           ],
         },
-        card("À vous de créer", "#dce9ff", "Ajoutez vos propres lieux, images et anecdotes.", "#17305a"),
+        card("Votre lecture en quelques cartes", "#dce9ff", "Ajoutez une citation, un personnage ou une question à découvrir.", "#17305a"),
       ],
     },
   },
-  { id: "vocabulaire-voyage", title: "Vocabulaire du voyage", shared: true, updated_at: stamp, category: "Langues", thumbnail: "✈️", payload: { cards: [card("On décolle !", "linear-gradient(135deg,#5968df,#9c78e8)", "Voyager, c’est apprendre à dire bonjour partout."), card("La gare", "#0f9f8f", "The train station"), card("À bientôt", "#f0a54b", "See you soon !")] } },
-  { id: "culture-generale", title: "Le grand quiz culture", shared: false, updated_at: stamp, category: "Quiz", thumbnail: "🧠", payload: { cards: [card("À vous de jouer", "linear-gradient(135deg,#ed6b83,#ed9b6b)", "Combien de planètes dans notre système solaire ?")] } },
-  { id: "systeme-solaire", title: "Voyage dans le système solaire", shared: false, updated_at: stamp, category: "Sciences", thumbnail: "🪐", payload: { cards: [card("Cap sur l’espace", "linear-gradient(135deg,#132447,#6556bd)", "Notre système solaire a 8 planètes.")] } },
-  { id: "histoire-design", title: "Les grandes heures du design", shared: true, updated_at: stamp, category: "Histoire", thumbnail: "✳️", payload: { cards: [card("Une histoire en formes", "#eacb8d", "Des idées qui traversent le temps.", "#312d3a")] } },
+  { id: "cyrano", title: "Cyrano de Bergerac · les personnages", shared: true, updated_at: stamp, category: "Théâtre", thumbnail: "🎭", payload: { cards: [card("Cyrano de Bergerac", "#392d3c", "Un triangle amoureux, des mots qui touchent et un panache inoubliable."), card("Qui est qui ?", "#e9cda6", "Cyrano · Roxane · Christian") ] } },
+  { id: "carnet-lecture", title: "Mon carnet de lecture", shared: false, updated_at: stamp, category: "Lecture", thumbnail: "📚", payload: { cards: [card("Un livre, mille idées", "#d7e8d5", "Présentez une lecture avec vos mots."), card("Ma citation préférée", "#f0d8c6", "Une phrase qui reste avec vous.") ] } },
+  { id: "quiz-roman", title: "Quiz : dans les coulisses d’un roman", shared: true, updated_at: stamp, category: "Quiz littéraire", thumbnail: "✍️", payload: { cards: [card("À vous de jouer", "#6672dc", "Qui raconte l’histoire ?"), card("La réponse", "#d9eee2", "Le narrateur nous guide dans le récit.") ] } },
+  { id: "album-jeunesse", title: "Un album jeunesse à raconter", shared: false, updated_at: stamp, category: "Jeunesse", thumbnail: "🦊", payload: { cards: [card("Il était une fois…", "#d8edf0", "Présentez un album scène par scène."), card("Et si on imaginait la suite ?", "#f7e0b5", "Ajoutez une question à vos lecteurs.") ] } },
 ];
 
 export const featureFlags: FeatureFlag[] = [

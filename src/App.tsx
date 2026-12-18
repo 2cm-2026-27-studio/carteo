@@ -1,27 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlignLeft, ArrowDownUp, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, CircleHelp,
+  AlignLeft, ArrowDownUp, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp,
   Clock3, Copy, Download, Ellipsis, ExternalLink, FilePlus2, Filter, FolderOpen, Grid2X2,
   Image, LayoutTemplate, Lightbulb, List, LogOut, Menu, MessageSquare, Moon, MoreHorizontal,
-  MapPin, PanelLeftClose, Plus, Presentation, Search, Settings, Share2, ShieldCheck, Sparkles, Sun,
+  PanelLeftClose, Plus, Presentation, Search, Settings, Share2, ShieldCheck, Sparkles, Sun,
   Trash2, Type, Undo2, Upload, Users, X,
 } from "lucide-react";
 import { initialDecks, featureFlags } from "./lib/data";
-import { listDecks, persistDeck, readLocalDecks, removeDeck, saveLocalDecks } from "./lib/decks";
+import { listDecks, persistDeck, removeDeck } from "./lib/decks";
 import { supabase } from "./lib/supabase";
 import type { CardElement, Deck, FeatureFlag } from "./lib/types";
 
 type View = "home" | "dashboard" | "editor" | "templates" | "feedback" | "admin" | "settings" | "presentation" | "shared";
 type AuthMode = "signin" | "signup" | "forgot";
 const logoUrl = `${import.meta.env.BASE_URL}logo-carteo.png`;
-const mapIconUrl = `${import.meta.env.BASE_URL}carteo-map-icon.png`;
 const newCard = (index: number) => ({ id: crypto.randomUUID(), title: `Carte ${index + 1}`, bg: "#dce5ff", els: [] as CardElement[] });
 
 function App() {
   const params = new URLSearchParams(location.search);
   const publicId = params.get("deck");
   const [view, setView] = useState<View>(publicId ? "shared" : "home");
-  const [decks, setDecks] = useState<Deck[]>(readLocalDecks());
+  const [decks, setDecks] = useState<Deck[]>([]);
   const [activeDeck, setActiveDeck] = useState<Deck | null>(null);
   const [selectedCard, setSelectedCard] = useState(0);
   const [query, setQuery] = useState("");
@@ -30,6 +29,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notice, setNotice] = useState("");
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const [isAdmin, setIsAdmin] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [flags, setFlags] = useState<FeatureFlag[]>(featureFlags);
@@ -45,23 +45,41 @@ function App() {
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ? { id: data.session.user.id, email: data.session.user.email } : null));
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) toast(`Impossible de vérifier la session : ${error.message}`);
+      setUser(data.session?.user ? { id: data.session.user.id, email: data.session.user.email } : null);
+      setAuthLoading(false);
+    }).catch((error: Error) => {
+      toast(`Impossible de vérifier la session : ${error.message}`);
+      setAuthLoading(false);
+    });
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       const nextUser = session?.user ? { id: session.user.id, email: session.user.email } : null;
       setUser(nextUser);
       if (event === "SIGNED_IN") {
         setDecks([]);
         setActiveDeck(null);
+        setAuthMode(null);
+        setView("dashboard");
       }
       if (event === "SIGNED_OUT") {
-        setDecks(readLocalDecks());
+        setDecks([]);
         setActiveDeck(null);
         setIsAdmin(false);
-        setView("dashboard");
+        setView("home");
+        setAuthMode("signin");
       }
     });
     return () => data.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    const protectedViews: View[] = ["dashboard", "editor", "feedback", "admin", "settings"];
+    if (!authLoading && protectedViews.includes(view) && !user) {
+      setView("home");
+      setAuthMode("signup");
+    }
+  }, [authLoading, user, view]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -99,16 +117,18 @@ function App() {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
 
+  const exitPresentation = () => setView(user ? "editor" : "home");
+
   useEffect(() => {
     if (view !== "presentation") return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowRight" || event.key === " ") setSelectedCard((index) => Math.min(index + 1, (activeDeck?.payload.cards.length ?? 1) - 1));
       if (event.key === "ArrowLeft") setSelectedCard((index) => Math.max(index - 1, 0));
-      if (event.key === "Escape") setView("editor");
+      if (event.key === "Escape") exitPresentation();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, activeDeck]);
+  }, [view, activeDeck, user]);
 
   function toast(message: string) {
     setNotice(message);
@@ -118,18 +138,27 @@ function App() {
   function updateDeck(next: Deck) {
     setActiveDeck(next);
     setDecks((current) => [next, ...current.filter((item) => item.id !== next.id)]);
-    if (!supabase) saveLocalDecks([next, ...decks.filter((item) => item.id !== next.id)]);
-    void persistDeck(next).then(() => {}).catch((error: Error) => toast(`Erreur de sauvegarde : ${error.message}`));
+    void persistDeck(next).catch((error: Error) => toast(`Erreur de sauvegarde : ${error.message}`));
   }
 
   function openEditor(deck?: Deck) {
+    if (!user || !supabase) {
+      authenticate("signup");
+      return;
+    }
     const target = deck ?? {
-      id: crypto.randomUUID(), title: "Ma nouvelle création", shared: false,
-      updated_at: new Date().toISOString(), category: "Sans catégorie", thumbnail: "✨", payload: { cards: [newCard(0)] },
+      id: crypto.randomUUID(), title: "Ma présentation interactive", shared: false,
+      updated_at: new Date().toISOString(), category: "Livre & culture", thumbnail: "📖", payload: { cards: [newCard(0)] },
     };
     setActiveDeck(target);
     setSelectedCard(0);
     setView("editor");
+  }
+
+  function previewDeck(deck: Deck) {
+    setActiveDeck(deck);
+    setSelectedCard(0);
+    setView("presentation");
   }
 
   function authenticate(mode: AuthMode) {
@@ -139,12 +168,18 @@ function App() {
   async function submitAuth(mode: AuthMode, email: string, password: string): Promise<string> {
     if (!supabase) return "L’authentification nécessite de configurer Supabase.";
     if (mode === "forgot") {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}${import.meta.env.BASE_URL}` });
       return error?.message ?? "Lien de réinitialisation envoyé. Vérifiez votre boîte e-mail.";
     }
-    const result = mode === "signup" ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password });
+    const result = mode === "signup"
+      ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}${import.meta.env.BASE_URL}` } })
+      : await supabase.auth.signInWithPassword({ email, password });
     if (result.error) return result.error.message;
-    if (mode === "signup") return "Inscription réussie. Vérifiez votre boîte e-mail pour confirmer votre compte.";
+    if (mode === "signup") {
+      if (result.data.session) return "Compte créé et connecté.";
+      setAuthMode("signin");
+      return "Compte créé. Confirmez votre adresse avec le lien reçu par e-mail, puis connectez-vous.";
+    }
     setAuthMode(null);
     toast("Connexion réussie.");
     return "Connexion réussie.";
@@ -152,11 +187,9 @@ function App() {
 
   async function createFeedback() {
     if (!feedback.title.trim() || !feedback.message.trim()) return toast("Ajoutez un titre et une description.");
-    if (supabase && !user) return toast("Connectez-vous pour publier une demande.");
-    if (supabase && user) {
-      const { error } = await supabase.from("feedback").insert({ ...feedback, user_id: user.id });
-      if (error) return toast(error.message);
-    }
+    if (!supabase || !user) return toast("Connectez-vous à votre compte pour publier une demande.");
+    const { error } = await supabase.from("feedback").insert({ ...feedback, user_id: user.id });
+    if (error) return toast(error.message);
     setFeedbackItems((items) => [{ title: feedback.title, type: feedback.type, status: "nouveau", votes: 0, by: user?.email ?? "Vous" }, ...items]);
     setFeedback({ type: "outil", title: "", message: "" });
     toast("Merci, votre idée a bien été envoyée !");
@@ -195,7 +228,6 @@ function App() {
   function duplicateDeck(deck: Deck) {
     const copy = { ...deck, id: crypto.randomUUID(), title: `${deck.title} — copie`, shared: false, updated_at: new Date().toISOString() };
     setDecks((items) => [copy, ...items]);
-    if (!supabase) saveLocalDecks([copy, ...decks]);
     void persistDeck(copy).catch((error: Error) => toast(error.message));
     toast("Copie créée.");
   }
@@ -214,11 +246,12 @@ function App() {
 
   const title = view === "dashboard" ? "Mes créations" : view === "templates" ? "Explorer les modèles" : view === "feedback" ? "Demandes & idées" : view === "admin" ? "Administration" : view === "settings" ? "Paramètres" : "Accueil";
 
-  if (view === "home") return <><Landing onEnter={() => setView("feedback")} onAuth={authenticate} decks={decks} onOpen={openEditor} onTemplates={() => setView("templates")} /><AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} isConfigured={Boolean(supabase)} onDemo={() => { setAuthMode(null); setView("dashboard"); }} /></>;
-  if (view === "presentation" && activeDeck) return <PresentationMode deck={activeDeck} index={selectedCard} setIndex={setSelectedCard} exit={() => setView("editor")} />;
+  if (authLoading) return <main className="auth-loading" aria-live="polite"><img src={logoUrl} alt="Carteo" /><p>Vérification de votre compte…</p></main>;
+  if (view === "home") return <><Landing onAuth={authenticate} decks={initialDecks} onOpen={previewDeck} onCreate={() => openEditor()} onTemplates={() => setView("templates")} /><AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} isConfigured={Boolean(supabase)} /></>;
+  if (view === "presentation" && activeDeck) return <PresentationMode deck={activeDeck} index={selectedCard} setIndex={setSelectedCard} exit={exitPresentation} />;
   if (view === "shared") {
     const shared = remoteShared ?? decks.find((deck) => deck.id === publicId && deck.shared) ?? initialDecks.find((deck) => deck.id === publicId && deck.shared);
-    return shared ? <PresentationMode deck={shared} index={selectedCard} setIndex={setSelectedCard} exit={() => { history.replaceState(null, "", "/"); setView("home"); }} /> : <main className="not-found"><h1>Carte introuvable</h1><p>Ce lien n’existe pas ou la carte n’est pas partagée.</p><button className="button primary" onClick={() => { history.replaceState(null, "", "/"); setView("home"); }}>Retour à l’accueil</button></main>;
+    return shared ? <PresentationMode deck={shared} index={selectedCard} setIndex={setSelectedCard} exit={() => { history.replaceState(null, "", import.meta.env.BASE_URL); setView("home"); }} /> : <main className="not-found"><h1>Carte introuvable</h1><p>Ce lien n’existe pas ou la carte n’est pas partagée.</p><button className="button primary" onClick={() => { history.replaceState(null, "", import.meta.env.BASE_URL); setView("home"); }}>Retour à l’accueil</button></main>;
   }
 
   return (
@@ -240,7 +273,7 @@ function App() {
         <div className="sidebar-bottom">
           <div className="storage-label"><span>Stockage</span><span>24 %</span></div><div className="storage-track"><i /></div>
           <SideButton active={view === "settings"} icon={<Settings size={17} />} label="Paramètres" onClick={() => setView("settings")} />
-          <div className="profile"><div className="profile-avatar">{user?.email?.[0]?.toUpperCase() ?? "S"}</div><div><strong>{user?.email ?? "Sophie Martin"}</strong><small>{isAdmin ? "Administratrice" : "Compte personnel"}</small></div>{supabase && user && <button aria-label="Déconnexion" className="icon-button" onClick={() => { if (supabase) void supabase.auth.signOut(); }}><LogOut size={15} /></button>}</div>
+          <div className="profile"><div className="profile-avatar">{user?.email?.[0]?.toUpperCase() ?? "?"}</div><div><strong>{user?.email ?? "Compte Carteo"}</strong><small>{isAdmin ? "Administrateur·rice" : "Compte personnel"}</small></div>{supabase && user && <button aria-label="Déconnexion" className="icon-button" onClick={() => { if (supabase) void supabase.auth.signOut(); }}><LogOut size={15} /></button>}</div>
         </div>
       </aside>
       <main className="main-area">
@@ -249,7 +282,7 @@ function App() {
           <div className="breadcrumbs"><span>Espace de travail</span><span className="crumb-slash">/</span><strong>{view === "editor" ? activeDeck?.title : title}</strong></div>
           {view === "editor" && activeDeck ? <div className="editor-top-actions"><span className="saved"><Check size={14} /> Enregistré</span><button className="button subtle" onClick={() => setView("presentation")}><Presentation size={16} /> Présenter</button><button className="button primary small-button" onClick={() => { const shared = !activeDeck.shared; updateDeck({ ...activeDeck, shared }); if (shared) { const url = new URL(location.href); url.searchParams.set("deck", activeDeck.id); void navigator.clipboard.writeText(url.toString()).then(() => toast("Carte partagée : le lien a été copié.")).catch(() => toast("Carte partagée. Copiez le lien depuis la barre d’adresse.")); } else toast("Partage désactivé."); }}><Share2 size={15} /> {activeDeck.shared ? "Partagée" : "Partager"}</button></div> : <div className="top-actions"><button className="icon-button" aria-label="Aide" onClick={() => toast("Centre d’aide bientôt disponible.")}><CircleHelp size={18} /></button><button className="icon-button" aria-label="Notifications" onClick={() => setView("feedback")}><Bell size={18} /></button><button className="theme-toggle icon-button" aria-label="Changer le thème" onClick={() => setDark(!dark)}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button><button className="button primary small-button" onClick={() => openEditor()}><Plus size={16} /> Créer</button></div>}
         </header>
-        {view === "dashboard" && <Dashboard decks={filteredDecks} query={query} setQuery={setQuery} listMode={listMode} setListMode={setListMode} onOpen={openEditor} onDelete={deleteDeck} onDuplicate={duplicateDeck} onTemplates={() => setView("templates")} />}
+        {view === "dashboard" && <Dashboard decks={filteredDecks} query={query} setQuery={setQuery} listMode={listMode} setListMode={setListMode} onOpen={openEditor} onDelete={deleteDeck} onDuplicate={duplicateDeck} onTemplates={() => setView("templates")} email={user?.email} />}
         {view === "editor" && activeDeck && card && <Editor deck={activeDeck} cardIndex={selectedCard} setCardIndex={setSelectedCard} updateDeck={updateDeck} addElement={addElement} changeElement={changeElement} flags={flags} onFeedback={() => setView("feedback")} />}
         {view === "templates" && <Templates onUse={(deck) => openEditor({ ...deck, id: crypto.randomUUID(), shared: false, updated_at: new Date().toISOString() })} />}
         {view === "feedback" && <FeedbackPage items={feedbackItems} form={feedback} setForm={setFeedback} onSubmit={createFeedback} />}
@@ -257,7 +290,7 @@ function App() {
         {view === "settings" && <SettingsPage user={user} dark={dark} setDark={setDark} onAuth={authenticate} />}
       </main>
       {notice && <div className="toast"><Check size={16} />{notice}<button onClick={() => setNotice("")} aria-label="Fermer"><X size={14} /></button></div>}
-        <AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} isConfigured={Boolean(supabase)} onDemo={() => { setAuthMode(null); setView("dashboard"); }} />
+        <AuthDialog mode={authMode} setMode={setAuthMode} onSubmit={submitAuth} isConfigured={Boolean(supabase)} />
     </div>
   );
 }
@@ -266,7 +299,7 @@ function SideButton({ active, icon, label, badge, onClick }: { active: boolean; 
   return <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}>{icon}<span>{label}</span>{badge && <small className="nav-badge">{badge}</small>}</button>;
 }
 
-function AuthDialog({ mode, setMode, onSubmit, isConfigured, onDemo }: { mode: AuthMode | null; setMode: (mode: AuthMode | null) => void; onSubmit: (mode: AuthMode, email: string, password: string) => Promise<string>; isConfigured: boolean; onDemo: () => void }) {
+function AuthDialog({ mode, setMode, onSubmit, isConfigured }: { mode: AuthMode | null; setMode: (mode: AuthMode | null) => void; onSubmit: (mode: AuthMode, email: string, password: string) => Promise<string>; isConfigured: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
@@ -283,32 +316,34 @@ function AuthDialog({ mode, setMode, onSubmit, isConfigured, onDemo }: { mode: A
   }, [mode]);
   if (!mode) return null;
   const title = mode === "signin" ? "Ravi·e de vous revoir." : mode === "signup" ? "Créez votre espace." : "Retrouvons votre accès.";
-  return <div className="auth-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setMode(null); }}><section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="auth-close icon-button" aria-label="Fermer" onClick={() => setMode(null)}><X size={18} /></button><img className="brand-logo auth-logo" src={logoUrl} alt="Carteo" /><h2 id="auth-title">{title}</h2><p>{mode === "forgot" ? "Nous vous enverrons un lien sécurisé par e-mail." : "Un espace pour créer, apprendre et partager."}</p>{isConfigured ? <form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMessage(""); try { setMessage(await onSubmit(mode, email, password)); } catch (error) { setMessage(error instanceof Error ? error.message : "Une erreur inattendue est survenue."); } finally { setBusy(false); } }}><label>ADRESSE E-MAIL<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="vous@exemple.fr" required /></label>{mode !== "forgot" && <label>MOT DE PASSE<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} placeholder="8 caractères minimum" required /></label>}{message && <div className={`auth-message ${message.includes("réussie") || message.includes("envoyé") ? "success" : ""}`} role="status">{message}</div>}<button className="button primary full-button" disabled={busy}>{busy ? "Veuillez patienter…" : mode === "signin" ? "Se connecter" : mode === "signup" ? "Créer mon compte" : "Envoyer le lien"}</button></form> : <div className="auth-setup"><p>Les comptes en ligne ne sont pas encore reliés à Supabase. Pour activer l’inscription, configure les clés Supabase dans les secrets GitHub du site puis relance la publication.</p><a href="https://github.com/2cm-2026-27-studio/carteo#supabase" target="_blank" rel="noreferrer">Voir le guide de configuration <ExternalLink size={13} /></a><button className="button primary full-button" onClick={onDemo}>Continuer sans compte</button><small>Le mode démo sauvegarde les créations sur cet appareil uniquement.</small></div>}<div className="auth-switch">{isConfigured ? mode === "signin" ? <><button onClick={() => setMode("forgot")}>Mot de passe oublié ?</button><span>Pas encore de compte ? <button onClick={() => setMode("signup")}>Inscrivez-vous</button></span></> : mode === "signup" ? <span>Vous avez déjà un compte ? <button onClick={() => setMode("signin")}>Connectez-vous</button></span> : <button onClick={() => setMode("signin")}>Retour à la connexion</button> : <button onClick={() => setMode(null)}>Fermer</button>}</div></section></div>;
+  return <div className="auth-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setMode(null); }}><section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="auth-close icon-button" aria-label="Fermer" onClick={() => setMode(null)}><X size={18} /></button><img className="brand-logo auth-logo" src={logoUrl} alt="Carteo" /><h2 id="auth-title">{title}</h2><p>{mode === "forgot" ? "Nous vous enverrons un lien sécurisé par e-mail." : "Retrouve tes livres et tes créations au même endroit."}</p>{isConfigured ? <form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMessage(""); try { setMessage(await onSubmit(mode, email, password)); } catch (error) { setMessage(error instanceof Error ? error.message : "Une erreur inattendue est survenue."); } finally { setBusy(false); } }}><label>ADRESSE E-MAIL<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="vous@exemple.fr" required /></label>{mode !== "forgot" && <label>MOT DE PASSE<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} placeholder="8 caractères minimum" required /></label>}{message && <div className={`auth-message ${message.includes("Compte créé") || message.includes("Lien de réinitialisation") || message.includes("Connexion réussie") ? "success" : ""}`} role="status">{message}</div>}<button className="button primary full-button" disabled={busy}>{busy ? "Veuillez patienter…" : mode === "signin" ? "Se connecter" : mode === "signup" ? "Créer mon compte" : "Envoyer le lien"}</button></form> : <div className="auth-setup" role="status"><p>La création de compte est momentanément indisponible : les identifiants du projet Supabase ne sont pas encore configurés pour le site.</p><a href="https://github.com/2cm-2026-27-studio/carteo#supabase" target="_blank" rel="noreferrer">Suivre le guide pour relier Supabase <ExternalLink size={13} /></a><small>Le mode sans compte a été retiré : il faudra un compte pour créer et enregistrer tes cartes.</small></div>}<div className="auth-switch">{isConfigured ? mode === "signin" ? <><button onClick={() => setMode("forgot")}>Mot de passe oublié ?</button><span>Pas encore de compte ? <button onClick={() => setMode("signup")}>Inscris-toi</button></span></> : mode === "signup" ? <span>Tu as déjà un compte ? <button onClick={() => setMode("signin")}>Connecte-toi</button></span> : <button onClick={() => setMode("signin")}>Retour à la connexion</button> : <button onClick={() => setMode(null)}>Fermer</button>}</div></section></div>;
 }
 
-function Landing({ onEnter, onAuth, decks, onOpen, onTemplates }: { onEnter: () => void; onAuth: (mode: "signin" | "signup" | "forgot") => void; decks: Deck[]; onOpen: (deck?: Deck) => void; onTemplates: () => void }) {
+function Landing({ onAuth, decks, onOpen, onCreate, onTemplates }: { onAuth: (mode: "signin" | "signup" | "forgot") => void; decks: Deck[]; onOpen: (deck: Deck) => void; onCreate: () => void; onTemplates: () => void }) {
+  const examples = decks.slice(0, 3);
   return <div className="landing">
-    <header className="landing-nav"><button className="brand" aria-label="Carteo, accueil"><img className="brand-logo landing-logo" src={logoUrl} alt="Carteo" /></button><nav><a href="#fonctionnalites">Créer une carte</a><a href="#exemples">Modèles</a><a href="#idees">La communauté</a></nav><div className="landing-auth"><button className="button text-button" onClick={() => onAuth("signin")}>Connexion</button><button className="button primary" onClick={() => onOpen()}>Créer une carte <ArrowRight size={16} /></button></div></header>
-    <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-dot" /> LE STUDIO DE CARTES INTERACTIVES</div><h1>Créez des cartes<br /><span>qui donnent envie d’explorer.</span></h1><p>Placez vos idées, vos lieux et vos images sur une carte. Ajoutez des repères à découvrir, des quiz et des révélations — puis partagez votre création.</p><div className="hero-cta"><button className="button primary large" onClick={() => onOpen()}>Créer ma première carte <ArrowRight size={17} /></button><button className="button video-cta" onClick={() => onOpen(decks.find((deck) => deck.id === "carteo-paris") ?? decks[0])}><span className="play">▶</span> Explorer un exemple</button></div><div className="social-proof"><div className="avatars"><span>1</span><span>2</span><span>3</span><span>↗</span></div><span>Créez une carte, rendez-la <b>interactive</b>, partagez-la.</span></div></div>
-      <div className="hero-visual"><div className="visual-glow" /><div className="map-demo"><div className="map-demo-toolbar"><div><img src={mapIconUrl} alt="" /><span>Balade interactive · Paris</span></div><span className="map-live"><i /> APERÇU</span></div><div className="map-demo-canvas"><div className="map-park park-one" /><div className="map-park park-two" /><div className="map-river" /><div className="map-street street-one" /><div className="map-street street-two" /><div className="map-street street-three" /><div className="map-street street-four" /><button className="map-marker marker-one" aria-label="Point interactif : Le Louvre">1</button><button className="map-marker marker-two" aria-label="Point interactif : Notre-Dame">2</button><button className="map-marker marker-three" aria-label="Point interactif : Tour Eiffel">3</button><div className="map-place-card"><img src={mapIconUrl} alt="" /><div><strong>Le Louvre</strong><small>Cliquez pour découvrir ce lieu</small></div><span>↗</span></div><span className="map-label label-river">SEINE</span><span className="map-label label-center">PARIS</span></div><div className="map-demo-footer"><span><i /> 3 lieux à découvrir</span><span>01 <b /> 03</span><span>CARTEO</span></div></div><div className="float-card map-tip"><Sparkles size={15} /><span>Chaque repère raconte une histoire</span></div><div className="map-sticker">↗</div></div>
+    <header className="landing-nav"><button className="brand" aria-label="Carteo, accueil"><img className="brand-logo landing-logo" src={logoUrl} alt="Carteo" /></button><nav><a href="#fonctionnalites">Créer une présentation</a><a href="#exemples">Idées de cartes</a><a href="#idees">À propos</a></nav><div className="landing-auth"><button className="button text-button" onClick={() => onAuth("signin")}>Connexion</button><button className="button primary" onClick={onCreate}>Créer ma carte <ArrowRight size={16} /></button></div></header>
+    <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-dot" /> LE STUDIO DE PRÉSENTATIONS INTERACTIVES</div><h1>Fais vivre tes lectures.<br /><span>Une carte à la fois.</span></h1><p>Présente un livre, fais découvrir ses personnages, ses idées et tes citations préférées. Ajoute des cartes à révélation et des questions, puis partage ton histoire.</p><div className="hero-cta"><button className="button primary large" onClick={onCreate}>Créer ma présentation <ArrowRight size={17} /></button><button className="button video-cta" onClick={() => onOpen(examples[0])}><span className="play">▶</span> Voir un exemple</button></div><div className="social-proof"><div className="avatars"><span>📖</span><span>✦</span><span>✍</span><span>↗</span></div><span>Du carnet de lecture au <b>livre interactif</b>.</span></div></div>
+      <div className="hero-visual"><div className="visual-glow" /><div className="book-demo"><div className="book-demo-toolbar"><div><span className="book-toolbar-mark">C</span><span>Présentation interactive · Lecture</span></div><span className="map-live"><i /> APERÇU</span></div><div className="book-demo-canvas"><div className="book-cover"><span className="cover-stars">✦　 ·　 ✧</span><span className="book-cover-kicker">UN CARNET DE LECTURE</span><span className="book-cover-title">Le Petit<br />Prince</span><span className="book-cover-author">ANTOINE DE SAINT-EXUPÉRY</span><span className="book-planet">B 612</span></div><div className="book-note note-quote"><span>«</span><div><strong>Une phrase à retenir</strong><small>“On ne voit bien qu’avec le cœur.”</small></div></div><button className="book-note note-character" onClick={() => onOpen(examples[0])}><span className="character-star">✦</span><div><strong>Le renard</strong><small>Clique pour découvrir</small></div><ArrowRight size={14} /></button><div className="book-chapter"><span>01</span><i /><span>04 cartes</span></div></div><div className="book-demo-footer"><span><i /> PRÉSENTATION INTERACTIVE</span><span>CLIQUER POUR EXPLORER ↗</span></div></div><div className="float-card map-tip"><Sparkles size={15} /><span>Chaque livre cache une histoire à partager</span></div><div className="map-sticker">✦</div></div>
     </section>
-    <div className="trusted"><span>UNE CARTE, PLUSIEURS FAÇONS D’EXPLORER</span><div><b>⌖ LIEUX</b><b>✦ HISTOIRES</b><b>◉ QUIZ</b><b>↗ PARTAGE</b></div></div>
-    <section className="features-section" id="fonctionnalites"><div className="section-heading"><span className="eyebrow">VOTRE STUDIO CRÉATIF</span><h2>Une carte qui ne reste pas <span>sur le papier.</span></h2><p>Composez une expérience à votre image, sans outil compliqué.</p></div><div className="feature-cards"><Feature icon={<MapPin />} color="violet" title="Ajoutez vos repères" body="Importez un fond de carte ou une image, puis placez vos titres, lieux et visuels." /><Feature icon={<Sparkles />} color="green" title="Rendez-la interactive" body="Ajoutez des révélations et des questions pour inviter à cliquer et découvrir." /><Feature icon={<Share2 />} color="orange" title="Faites-la découvrir" body="Présentez vos cartes en plein écran ou partagez un lien avec votre public." /></div></section>
-    <section className="examples-section" id="exemples"><div className="section-row"><div><span className="eyebrow">POUR PARTIR DU BON PIED</span><h2>Choisissez une carte, <span>puis inventez la suite.</span></h2></div><button className="button outline" onClick={onTemplates}>Voir les modèles <ArrowRight size={15} /></button></div><div className="example-grid">{decks.slice(0, 3).map((deck, index) => <button className={`example-card example-${index}`} key={deck.id} onClick={() => onOpen(deck)}><div className="example-art"><span>{deck.thumbnail}</span><small>{deck.category}</small></div><div className="example-meta"><div><strong>{deck.title}</strong><small>{index === 0 ? "Une carte à explorer par lieux" : index === 1 ? "Des mots à découvrir" : "Testez vos connaissances"}</small></div><ArrowRight size={16} /></div></button>)}</div></section>
-    <section className="community-cta" id="idees"><div className="community-icon"><Lightbulb size={23} /></div><div><h2>Prêt·e à créer votre première carte ?</h2><p>Commencez avec un modèle ou partez d’une page blanche.</p></div><button className="button primary" onClick={onEnter}>Voir la communauté <ArrowRight size={16} /></button></section>
-    <footer className="landing-footer"><button className="brand" aria-label="Carteo, accueil"><img className="brand-logo footer-logo" src={logoUrl} alt="Carteo" /></button><span>Des idées qui méritent d’être explorées.</span><span>© 2026 Carteo</span></footer>
+    <div className="trusted"><span>FAITES DÉCOUVRIR CE QUI VOUS A MARQUÉ</span><div><b>📚 ROMANS</b><b>✍ CITATIONS</b><b>✦ PERSONNAGES</b><b>◉ QUIZ</b></div></div>
+    <section className="features-section" id="fonctionnalites"><div className="section-heading"><span className="eyebrow">VOTRE HISTOIRE, VOTRE PRÉSENTATION</span><h2>Du livre à l’écran, <span>sans perdre la magie.</span></h2><p>Transforme une lecture en quelques cartes que l’on a envie d’explorer.</p></div><div className="feature-cards"><Feature icon={<BookOpen />} color="violet" title="Présente un livre" body="Réunis couverture, résumé, auteur et personnages dans un récit visuel à ton image." /><Feature icon={<Sparkles />} color="green" title="Ajoute des surprises" body="Révèle une citation, teste tes lecteurs avec un quiz ou dévoile les personnages au clic." /><Feature icon={<Share2 />} color="orange" title="Partage ta lecture" body="Fais défiler ta présentation en plein écran et partage-la avec ta classe ou tes amis." /></div></section>
+    <section className="examples-section" id="exemples"><div className="section-row"><div><span className="eyebrow">DES EXEMPLES À EXPLORER</span><h2>Chaque lecture mérite <span>sa propre histoire.</span></h2></div><button className="button outline" onClick={onTemplates}>Voir tous les modèles <ArrowRight size={15} /></button></div><div className="example-grid">{examples.map((deck, index) => <button className={`example-card example-${index}`} key={deck.id} onClick={() => onOpen(deck)}><div className={`example-art book-art book-art-${index}`}><span>{deck.thumbnail}</span><small>{deck.category}</small><strong>{deck.title.split("·")[0].trim()}</strong><i>Une présentation à découvrir</i></div><div className="example-meta"><div><strong>{deck.title}</strong><small>{["Personnages, citations et révélations", "Scènes et idées à retenir", "Questions pour échanger"][index]}</small></div><ArrowRight size={16} /></div></button>)}</div></section>
+    <section className="community-cta" id="idees"><div className="community-icon"><BookOpen size={23} /></div><div><h2>Ton prochain livre peut devenir une présentation.</h2><p>Crée un carnet de lecture interactif et garde toutes tes cartes dans ton compte.</p></div><button className="button primary" onClick={onCreate}>Créer mon compte <ArrowRight size={16} /></button></section>
+    <footer className="landing-footer"><button className="brand" aria-label="Carteo, accueil"><img className="brand-logo footer-logo" src={logoUrl} alt="Carteo" /></button><span>Des lectures qu’on a envie de partager.</span><span>© 2026 Carteo</span></footer>
   </div>;
 }
 function Feature({ icon, color, title, body }: { icon: React.ReactNode; color: string; title: string; body: string }) {
   return <article className="feature-card"><div className={`feature-icon ${color}`}>{icon}</div><h3>{title}</h3><p>{body}</p></article>;
 }
 
-function Dashboard({ decks, query, setQuery, listMode, setListMode, onOpen, onDelete, onDuplicate, onTemplates }: { decks: Deck[]; query: string; setQuery: (value: string) => void; listMode: boolean; setListMode: (value: boolean) => void; onOpen: (deck?: Deck) => void; onDelete: (deck: Deck) => void; onDuplicate: (deck: Deck) => void; onTemplates: () => void }) {
+function Dashboard({ decks, query, setQuery, listMode, setListMode, onOpen, onDelete, onDuplicate, onTemplates, email }: { decks: Deck[]; query: string; setQuery: (value: string) => void; listMode: boolean; setListMode: (value: boolean) => void; onOpen: (deck?: Deck) => void; onDelete: (deck: Deck) => void; onDuplicate: (deck: Deck) => void; onTemplates: () => void; email?: string }) {
   const [menu, setMenu] = useState<string | null>(null);
   const today = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" }).format(new Date()).toLocaleUpperCase("fr-FR");
-  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">{today} <span>✳</span> BON RETOUR, SOPHIE</p><h1>Vos idées prennent forme.</h1><p className="page-subtitle">Retrouvez vos créations et continuez là où vous en étiez.</p></div><button className="button primary" onClick={() => onOpen()}><Plus size={17} /> Nouvelle carte</button></div>
-    <div className="dashboard-welcome"><div className="welcome-art"><span>✦</span><i>✳</i><b>✧</b></div><div><span className="welcome-kicker">VOTRE ESPACE CRÉATIF</span><h2>Chaque grande idée commence<br />par une première carte.</h2><p>Créez une expérience interactive en quelques minutes.</p><button className="button white-button" onClick={() => onOpen()}>Créer ma première carte <ArrowRight size={15} /></button></div><div className="welcome-count"><strong>{decks.length.toString().padStart(2, "0")}</strong><span>créations<br />dans votre espace</span></div></div>
-    <div className="list-heading"><div><h2>Récemment modifiées</h2><span className="count-pill">{decks.length}</span></div><div className="list-tools"><label className="searchbox"><Search size={16} /><input placeholder="Rechercher une carte..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label><button className="icon-button bordered" aria-label="Filtres" onClick={() => setQuery("")}><Filter size={16} /></button><button className={`icon-button bordered ${listMode ? "selected" : ""}`} aria-label="Changer l’affichage" onClick={() => setListMode(!listMode)}>{listMode ? <Grid2X2 size={16} /> : <List size={16} />}</button><button className="sort-button"><ArrowDownUp size={14} /> Modifiées récemment <ChevronDown size={14} /></button></div></div>
+  const firstName = email?.split("@")[0] ?? "lecteur·rice";
+  return <section className="page-content"><div className="page-title-row"><div><p className="welcome-line">{today} <span>✳</span> BON RETOUR, {firstName.toLocaleUpperCase("fr-FR")}</p><h1>Vos prochaines lectures prennent vie.</h1><p className="page-subtitle">Retrouvez vos présentations de livres et continuez votre carnet de lecture.</p></div><button className="button primary" onClick={() => onOpen()}><Plus size={17} /> Nouvelle présentation</button></div>
+    <div className="dashboard-welcome"><div className="welcome-art"><span>✦</span><i>📖</i><b>✧</b></div><div><span className="welcome-kicker">VOTRE BIBLIOTHÈQUE CRÉATIVE</span><h2>Chaque lecture mérite<br />sa propre histoire.</h2><p>Présentez un livre, une citation ou un personnage à découvrir.</p><button className="button white-button" onClick={() => onOpen()}>Créer ma présentation <ArrowRight size={15} /></button></div><div className="welcome-count"><strong>{decks.length.toString().padStart(2, "0")}</strong><span>présentations<br />dans votre bibliothèque</span></div></div>
+    <div className="list-heading"><div><h2>Mes présentations</h2><span className="count-pill">{decks.length}</span></div><div className="list-tools"><label className="searchbox"><Search size={16} /><input placeholder="Rechercher une présentation..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label><button className="icon-button bordered" aria-label="Filtres" onClick={() => setQuery("")}><Filter size={16} /></button><button className={`icon-button bordered ${listMode ? "selected" : ""}`} aria-label="Changer l’affichage" onClick={() => setListMode(!listMode)}>{listMode ? <Grid2X2 size={16} /> : <List size={16} />}</button><button className="sort-button"><ArrowDownUp size={14} /> Modifiées récemment <ChevronDown size={14} /></button></div></div>
     {decks.length ? <div className={listMode ? "deck-list" : "deck-grid"}>{decks.map((deck, index) => <article className={`deck-card ${listMode ? "in-list" : ""}`} key={deck.id}><button className={`deck-cover cover-${index % 4}`} onClick={() => onOpen(deck)}><div className="cover-top"><span className="cover-category">{deck.category ?? "Sans catégorie"}</span><span className="cover-emoji">{deck.thumbnail ?? "✦"}</span></div><div className="cover-copy"><span>CARTE INTERACTIVE</span><strong>{deck.title}</strong><i>✳</i></div><div className="cover-bottom"><span>{deck.payload.cards.length} cartes</span><span>✧ CARTEO</span></div></button><div className="deck-details"><button className="deck-name" onClick={() => onOpen(deck)}>{deck.title}</button><button className="more-menu icon-button" aria-label={`Options ${deck.title}`} onClick={() => setMenu(menu === deck.id ? null : deck.id)}><MoreHorizontal size={19} /></button>{menu === deck.id && <div className="context-menu"><button onClick={() => { onOpen(deck); setMenu(null); }}><AlignLeft size={14} /> Renommer / modifier</button><button onClick={() => { onDuplicate(deck); setMenu(null); }}><Copy size={14} /> Dupliquer</button><button onClick={() => { onDelete(deck); setMenu(null); }} className="danger"><Trash2 size={14} /> Supprimer</button></div>}<div className="deck-subline"><span>{deck.payload.cards.length} cartes · Modifié aujourd’hui</span><span className={deck.shared ? "shared-pill" : "private-pill"}>{deck.shared ? "↗ Partagée" : "Privée"}</span></div></div></article>)}
       <button className="new-deck-card" onClick={onTemplates}><span className="plus-circle"><Plus size={20} /></span><strong>Partir d’un modèle</strong><small>Choisissez une base à personnaliser</small><span className="model-link">Explorer les modèles <ArrowRight size={14} /></span></button></div> : <div className="empty-state"><div>⌕</div><h3>Aucune création trouvée</h3><p>Essayez un autre mot-clé ou créez une nouvelle carte.</p><button className="button primary" onClick={() => onOpen()}>Créer une carte</button></div>}
     <div className="quick-stats"><div><span className="stat-icon purple"><FilePlus2 size={17} /></span><div><strong>{decks.length} créations</strong><small>dans votre espace</small></div></div><div><span className="stat-icon mint"><Share2 size={17} /></span><div><strong>{decks.filter((deck) => deck.shared).length} partagées</strong><small>prêtes à être découvertes</small></div></div><div><span className="stat-icon peach"><Clock3 size={17} /></span><div><strong>12 min</strong><small>temps de création économisé</small></div></div><button onClick={onTemplates}>Besoin d’inspiration ? <ArrowRight size={14} /></button></div>
